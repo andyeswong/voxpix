@@ -2119,6 +2119,12 @@ fall: { leaves: { density: 1, max: 160, colors: [[200, 80, 20], [230, 160, 40]],
   lista se guarda mientras no cambian la vista ni los trozos.
   `leafStats.thin` dice cuánto se aclararon en la última llamada; `rebuilt`, `edges` y `lists`, cuántas fichas de trozo se
   rehicieron, cuántas solo miraron su borde y cuántas veces se rehizo la lista de trozos.
+- Dónde va el coste, medido (ventana viva de 11 x 13 trozos, unos 80 con copa a la vista, tope 50): por candidata y por
+  hoja, no por trozo. En cada paso pesa recorrer las candidatas de la ventana de tiempo (su vuelta, su fase y si cae en la
+  vista) y, por cada hoja que sale, su movimiento, si se ve (`seen`) y su color; sacar las candidatas de cada trozo cada
+  `LEAF_EPOCH` y comprobar los trozos pesan menos. Juntar las candidatas de todos los trozos en una sola lista por ventana
+  se probó y no baja la media: solo cambia de sitio el coste. La palanca es `max` (y la densidad): cuántas candidatas y
+  hojas hay. Al andar se suma rehacer la lista de trozos de la vista (cada 16 píxeles de vista y en cada corrimiento).
 - Con lluvia o nieve a la vez, las gotas son las mismas: las hojas van detrás, con su propio tope.
 
 ### El agua con el clima
