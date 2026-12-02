@@ -2087,22 +2087,27 @@ weather: { weather, tick, origin, camera, fall: { max: 350 }, cover: true, solid
 ```ts
 { name: 'hojas', material: 'follaje', props: { canopy: true, sway: 2, anchor: 'self' } }      // una copa: suelta hojas
 weather: { weather, tick, origin, camera, solid, fall: { leaves: { density: 0.7 } } }          // 0..1; 0 o sin leaves: ninguna
-fall: { leaves: { density: 1, max: 160, colors: [[200, 80, 20], [230, 160, 40]], glow: false } }
+fall: { leaves: { density: 1, max: 160, colors: [[200, 80, 20], [230, 160, 40]], glow: false, front: 4 } }
 ```
 
-- Nacen en las columnas cuyo vóxel más alto es de una rampa con `canopy`, justo debajo de la copa (de lo que es copa sin hueco
-  desde arriba), y caen despacio, llevadas por el viento del clima, meciéndose a los lados y girando (de canto, un punto; de
-  plano, dos). Se ven en aire y hasta que llegan al suelo de su columna (lo primero que no es copa ni aire): no atraviesan un
-  tejado ni salen bajo tierra.
+- Nacen en el borde de las copas: en las columnas cuyo vóxel más alto es de una rampa con `canopy` y el de alguna vecina no,
+  por fuera, en la columna de al lado, a una altura entre lo de abajo y lo de arriba de la copa. Solo de los lados que no dan
+  la espalda a la cámara (los de detrás quedarían tapados por la copa). Caen despacio, llevadas por el viento del clima,
+  meciéndose a los lados y girando (de canto, un punto de 2 x 2 píxeles; de plano, dos, 3 x 2). Se ven en aire y hasta que
+  llegan al suelo de su columna (lo primero que no es copa ni aire): no atraviesan un tejado ni salen bajo tierra.
+- `front` (4 por defecto, `LEAF_FRONT`): se pintan esos vóxeles más cerca de la cámara, por la recta de su píxel (en el mismo
+  píxel). Así quedan por delante de la copa y el tronco de su árbol cuando ya están fuera de ellos; también por delante de lo
+  que tengan a menos de esa distancia por delante. Con 0, donde están.
 - `density` es por cuadro, no del estado del clima: no entra en la huella ni en lo guardado. Un juego la saca de su estación.
-- Sin `colors`, cada hoja lleva el tono de su copa o el siguiente. Con `colors`, uno de los dos (las de otoño, p. ej.). Las
+- Sin `colors`, cada hoja lleva uno de los dos tonos más claros de la rampa de su copa, que resaltan contra la copa y
+  el suelo. Con `colors`, uno de los dos (las de otoño, p. ej.). Las
   hojas no llevan el tinte de la paleta: si las copas se tiñen, conviene dar `colors` del mismo tono.
 - Son puntos de efectos como las gotas: las pinta quien pinta los efectos, igual en la CPU y en la GPU; no caen en lo que
   sustituye un corte. Salen del tick, la semilla y lo alto de las columnas: no hay partículas guardadas.
-- Cuestan poco: cada columna con copa arriba suelta, en cada vuelta, una hoja con probabilidad 0,19 x densidad. Solo se
+- Cuestan poco: cada columna del borde de una copa suelta, en cada vuelta, una hoja con probabilidad 0,38 x densidad. Solo se
   recorren las columnas con copa de los trozos (16 x 16 columnas) que pueden dar algo a la vista, y lo que no cambia (cuáles
-  son, dónde nace la hoja, el suelo de cada columna, su fase y su número al azar) se guarda por trozo hasta que el trozo
-  cambia: por columna y paso no se calcula ningún ruido. Con densidad 0, nada. Lo que cuesta va con las copas, no con la vista.
+  son, dónde nace la hoja, el suelo de cada columna, su fase y su número al azar) se guarda por trozo hasta que cambian el
+  trozo o uno de sus cuatro vecinos (el borde de una copa mira la columna de al lado): por columna y paso no se calcula ningún ruido. Con densidad 0, nada. Lo que cuesta va con las copas, no con la vista.
   Además del cálculo, cada punto se proyecta y se sube en cada cuadro como una gota: `max` (160) es el tope de hojas.
 - Con lluvia o nieve a la vez, las gotas son las mismas: las hojas van detrás, con su propio tope.
 

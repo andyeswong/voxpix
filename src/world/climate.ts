@@ -10,7 +10,9 @@ export interface FallLook { colors?: readonly [readonly [number, number, number]
 // Las hojas que caen (precipitation.ts): nacen en lo alto de las copas (MaterialProps.canopy) y las lleva el viento. density
 // 0..1 (0: ninguna); max: cuántas a la vez como mucho (LEAF_MAX); colors: los dos colores entre los que sale cada una (si no,
 // dos tonos de la rampa de su copa); glow: con luz propia
-export interface LeafFall { density: number; max?: number; colors?: FallLook['colors']; glow?: boolean }
+// (front: cuántos vóxeles hacia la cámara se pintan, por la recta de su píxel: por delante de la copa y el tronco de su árbol;
+// 0, donde están. LEAF_FRONT por defecto)
+export interface LeafFall { density: number; max?: number; colors?: FallLook['colors']; glow?: boolean; front?: number }
 // El clima de un cuadro. tick: el de la simulación. origin: el vóxel del mundo que es el (0, 0) del horneado sin girar (la
 // ventana que se corre). camera: la de la vista girada (WorldView.camera)
 export interface WeatherFrame {

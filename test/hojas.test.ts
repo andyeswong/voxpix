@@ -8,7 +8,7 @@ import { StaticVoxels, WorldState } from '../src/world/state';
 import { WorldView, type Quarter } from '../src/world/view';
 import { Weather, type WeatherLevels } from '../src/world/weather';
 import type { LeafFall, WeatherFrame } from '../src/world/climate';
-import { fallSource, LEAF_MAX, setLeafEpoch, leafStats } from '../src/world/precipitation';
+import { fallSource, LEAF_FRONT, LEAF_MAX, setLeafEpoch, leafStats } from '../src/world/precipitation';
 
 const COPA = ['#1f4a2a', '#2f6b32', '#4f8f3c', '#86b84e'];
 const pal = (canopy: boolean): Palette => ({ ramps: [
@@ -38,7 +38,8 @@ const pts = (b: Baked, f: WeatherFrame) => {
   if (s) for (let k = 0; k < s.count; k++) o.push([...s.packed.subarray(k * FX_STRIDE, (k + 1) * FX_STRIDE)]);
   return o;
 };
-const leaves = (l: Partial<LeafFall> = {}): WeatherFrame['fall'] => ({ leaves: { density: 1, ...l } });
+// (front 0: los puntos donde están, para mirar sus vóxeles; el adelanto se prueba aparte)
+const leaves = (l: Partial<LeafFall> = {}): WeatherFrame['fall'] => ({ leaves: { density: 1, front: 0, ...l } });
 // Lo primero que no es copa ni aire, bajando desde lo más alto de la columna (z), y si el vóxel del punto está vacío
 const floorAt = (s: StaticVoxels, x: number, y: number) => { let z = s.height[y * S + x]! - 1; while (z >= s.zMin && (s.get(x, y, z) === 0 || s.get(x, y, z) > 32)) z--; return z; };
 
@@ -57,9 +58,9 @@ describe('hojas que caen', () => {
     for (const wind of [[0, 0], [0.8, 0.2]]) for (let tick = 0; tick < 2400; tick += 31) expect(pts(b, { weather: W({ wind: wind as [number, number] }), tick, fall: leaves() })).toEqual([]);
   });
 
-  it('solo en aire y por encima del suelo; nacen en las copas', () => {
+  it('solo en aire y por encima del suelo; nacen junto a las copas, por fuera y no detrás', () => {
     const { s, b } = setup();
-    let n = 0, near = 0;
+    let n = 0, near = 0, front = 0, side = 0;
     for (const wind of [[0, 0], [0.8, 0.2], [-0.6, -0.5]]) for (let tick = 0; tick < 1200; tick += 37) for (const p of pts(b, { weather: W({ wind: wind as [number, number] }), tick, fall: leaves() })) {
       n++;
       const [x, y, z] = p as [number, number, number], gx = Math.floor(x), gy = Math.floor(y);
@@ -67,11 +68,19 @@ describe('hojas que caen', () => {
       expect(s.get(gx, gy, Math.floor(z))).toBe(0);
       expect(Math.floor(z)).toBeGreaterThan(floorAt(s, gx, gy));
       expect(z).toBeLessThan(12);
-      // (sin viento, junto a su árbol: la copa llega a 2 de su centro, y la hoja se mece 1,2 a los lados y, plana, lleva un punto 1 más a la derecha)
-      if (wind[0] === 0) { const off = (g: number) => { const d = (((g - 8) % 16) + 16) % 16; return Math.abs(d > 8 ? d - 16 : d); }; expect([x, y, off(gx) <= 5 && off(gy) <= 2]).toEqual([x, y, true]); near++; }
+      // (sin viento, junto a su árbol: la copa llega a 2 de su centro, nace en la columna de al lado (3), se mece 1,2 a los lados
+      // y, plana, lleva un punto 1 más a la derecha. Detrás (+y), nunca: lo taparía la copa)
+      if (wind[0] === 0) {
+        const off = (g: number) => { const d = (((g - 8) % 16) + 16) % 16; return d > 8 ? d - 16 : d; }, ox = off(gx), oy = off(gy);
+        expect([x, y, Math.abs(ox) <= 6 && oy >= -3 && oy <= 2]).toEqual([x, y, true]);
+        near++; if (oy === -3) front++; if (Math.abs(ox) >= 3 && z >= 9) side++;
+      }
     }
     expect(n).toBeGreaterThan(300);
     expect(near).toBeGreaterThan(50);
+    // (por delante y a los lados, y a la altura de la copa al nacer)
+    expect(front).toBeGreaterThan(10);
+    expect(side).toBeGreaterThan(10);
   });
 
   it('el viento las lleva', () => {
@@ -101,6 +110,20 @@ describe('hojas que caen', () => {
     for (let z = 3; z < 9; z++) s.set(90, 90, z, material(1, 1));
     for (let z = 9; z < 12; z++) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) s.set(90 + dx, 90 + dy, z, material(2, 1));
     expect(count(4000)).toBeGreaterThan(50);
+  });
+
+  it('una columna del borde de su trozo deja de dar al exterior si cambia el trozo de al lado: igual que un mundo recién hecho', () => {
+    const { s, b } = setup(0, true, true);
+    const fresh = () => { const c = new StaticVoxels(s.palette, s.width, s.depth, s.zMin, s.zMax); c.importChunks(s.exportChunks()); return c; };
+    const f = (solid: StaticVoxels, tick: number): WeatherFrame => ({ weather: W({}), tick, fall: leaves({ max: 5000 }), solid });
+    // (copa en x 46 y 47 (trozo 2), z 11; luego en x 48 (trozo 3): la 47 deja de dar a +x)
+    for (let y = 38; y < 43; y++) for (const x of [46, 47]) s.set(x, y, 11, material(2, 1));
+    let n = 0;
+    for (let tick = 0; tick < 2400; tick += 8) n += pts(b, f(s, tick)).length;
+    expect(n).toBeGreaterThan(0);
+    for (let y = 38; y < 43; y++) s.set(48, y, 11, material(2, 1));
+    const ref = fresh();
+    for (let tick = 2400; tick < 4800; tick += 8) expect([tick, pts(b, f(s, tick))]).toEqual([tick, pts(b, f(ref, tick))]);
   });
 
   it('las candidatas de cada ventana de tiempo dan lo mismo vengan de donde vengan: hacia delante, hacia atrás y a saltos', () => {
@@ -142,7 +165,33 @@ describe('hojas que caen', () => {
     const before = leafStats.rebuilt;
     s.shift(1, 0); origin = [origin[0] + 16, origin[1]];
     pts(b, f(s, 300, origin));
-    expect(leafStats.rebuilt - before).toBeLessThanOrEqual(8 + 2 * 8 + 4);
+    // (los que entran, los del borde y sus vecinos: una ficha mira si sus columnas dan al exterior, también en el trozo de al lado)
+    expect(leafStats.rebuilt - before).toBeLessThanOrEqual(8 * 4);
+  });
+
+  it('el adelanto (front): el mismo píxel, más cerca de la cámara; y se pintan por delante de su copa', () => {
+    const { b, state } = setup(0, true, true);
+    const f = (tick: number, front?: number): WeatherFrame => ({ weather: W({}), tick, fall: { leaves: { density: 1, ...(front === undefined ? {} : { front }) } } });
+    let n = 0, over = 0, over0 = 0;
+    for (let tick = 0; tick < 2400; tick += 23) {
+      const p0 = pts(b, f(tick, 0)), pd = pts(b, f(tick)), p6 = pts(b, f(tick, 6));
+      expect(pd.length).toBe(p0.length);
+      for (let k = 0; k < p0.length; k++) {
+        const a = b.cam.project(p0[k]![0]!, p0[k]![1]!, p0[k]![2]!), c = b.cam.project(pd[k]![0]!, pd[k]![1]!, pd[k]![2]!), e = b.cam.project(p6[k]![0]!, p6[k]![1]!, p6[k]![2]!);
+        expect(Math.abs(c[0] - a[0]) + Math.abs(c[1] - a[1])).toBeLessThan(1e-3);
+        expect(c[2]).toBeLessThan(a[2] - 3);
+        expect(e[2]).toBeLessThan(c[2] - 1);
+        expect(pd[k]!.slice(3)).toEqual(p0[k]!.slice(3));
+        n++;
+      }
+      // (en el cuadro: los píxeles de hoja que se pintan, con y sin adelanto)
+      const view = (front: number) => frame2D(state, b, opts(b, f(tick, front)));
+      const ref = frame2D(state, b, opts(b, null));
+      if (tick % 230 === 0) { const g = view(LEAF_FRONT), g0 = view(0); for (let i = 0; i < ref.length; i += 4) { if (g[i] !== ref[i] || g[i + 1] !== ref[i + 1] || g[i + 2] !== ref[i + 2]) over++; if (g0[i] !== ref[i] || g0[i + 1] !== ref[i + 1] || g0[i + 2] !== ref[i + 2]) over0++; } }
+    }
+    expect(n).toBeGreaterThan(50);
+    console.log(`píxeles de hoja en 11 cuadros: con adelanto ${over}, sin ${over0}`);
+    expect(over).toBeGreaterThan(over0);
   });
 
   it('la densidad y el tope', () => {
@@ -155,12 +204,14 @@ describe('hojas que caen', () => {
     expect(LEAF_MAX).toBeGreaterThan(0);
   });
 
-  it('los colores: dos tonos de su copa, o los dados; con glow, luz propia', () => {
+  it('los colores: los dos tonos más claros de su copa, o los dados; con glow, luz propia; de 2 x 2 píxeles', () => {
     const { b } = setup();
-    const ramp = COPA.map(rgbOf).map((c) => c.join());
+    // (la copa es de los tonos 1 y 2 de la rampa; las hojas, de los dos más claros: 3 y 4)
+    const light = COPA.slice(2).map(rgbOf).map((c) => c.join()), seen = new Set<string>();
     let n = 0;
-    for (let tick = 0; tick < 600; tick += 29) for (const p of pts(b, { weather: W({}), tick, fall: leaves() })) { expect(ramp).toContain(p.slice(3, 6).join()); expect(p[7]).toBe(0); n++; }
+    for (let tick = 0; tick < 600; tick += 29) for (const p of pts(b, { weather: W({}), tick, fall: leaves() })) { expect(light).toContain(p.slice(3, 6).join()); seen.add(p.slice(3, 6).join()); expect(p[6]).toBe(2); expect(p[7]).toBe(0); n++; }
     expect(n).toBeGreaterThan(20);
+    expect(seen.size).toBe(2);
     const colors = [[200, 80, 20], [230, 160, 40]] as const;
     for (let tick = 0; tick < 600; tick += 29) for (const p of pts(b, { weather: W({}), tick, fall: leaves({ colors, glow: true }) })) { expect(colors.map((c) => c.join())).toContain(p.slice(3, 6).join()); expect(p[7]).toBe(1); }
   });

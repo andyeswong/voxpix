@@ -13,11 +13,14 @@ export const FALL_MAX = 350;                         // gotas o copos como mucho
 const RAIN = { speed: 230, height: 80, drift: 70, colors: [[154, 180, 216], [122, 148, 188]], points: 3, gap: 1.6 } as const;
 const SNOW = { speed: 16, height: 64, drift: 12, colors: [[255, 255, 255], [228, 236, 246]], points: 1, gap: 0 } as const;
 // Las hojas: caen despacio (vóxeles por segundo), las lleva el viento (vóxeles por segundo con viento 1), se mecen a los lados
-// (flutter vóxeles, hz vueltas por segundo) y giran (flip: se ven de canto, un punto, o planas, dos). Cada columna con copa
-// arriba suelta una con probabilidad chance * densidad cada vuelta de life * rest segundos, y vive life
+// (flutter vóxeles, hz vueltas por segundo) y giran (flip: se ven de canto, un punto, o planas, dos). Cada columna del borde
+// de una copa suelta una con probabilidad chance * densidad cada vuelta de life * rest segundos, y vive life. Cada punto es
+// de size x size píxeles (de canto 2 x 2, planas 3 x 2), y se pinta front vóxeles más cerca de la cámara de donde está
+// (LeafFall.front): por delante de la copa y el tronco de su árbol
 export const LEAF_MAX = 160;
+export const LEAF_FRONT = 4;
 const GOLDEN = 0.6180339887498949;
-const LEAF = { speed: 4, drift: 9, flutter: 1.2, hz: 0.6, flip: 1.3, life: 3.2, rest: 1.25, chance: 0.19 } as const;
+const LEAF = { speed: 4, drift: 9, flutter: 1.2, hz: 0.6, flip: 1.3, life: 3.2, rest: 1.25, chance: 0.38, size: 2 } as const;
 
 const SNAP = 16;
 interface View { vx: number; vy: number; vw: number; vh: number; weather?: WeatherFrame | null }
@@ -40,9 +43,9 @@ class Points implements FxSource {
   solid: WeatherFrame['solid'] = undefined;
   cam: WeatherFrame['camera'] = null;
   // El aspecto: por lluvia y nieve, los dos colores y si llevan luz propia
-  // (y las hojas: sus dos colores, o -1 si van con los de su copa, glow, densidad y tope)
-  readonly look = new Float64Array(23);
-  private static readonly tmp = new Float64Array(23);
+  // (y las hojas: sus dos colores, o -1 si van con los de su copa, glow, densidad, tope y adelanto)
+  readonly look = new Float64Array(24);
+  private static readonly tmp = new Float64Array(24);
   private static fill(out: Float64Array, f: NonNullable<WeatherFrame['fall']>): void {
     for (let k = 0; k < 2; k++) {
       const l = k ? f.snow : f.rain, c = l?.colors ?? (k ? SNOW : RAIN).colors;
@@ -51,9 +54,9 @@ class Points implements FxSource {
     }
     const lf = f.leaves, lc = lf?.colors;
     for (let i = 0; i < 2; i++) for (let ch = 0; ch < 3; ch++) out[14 + i * 3 + ch] = lc ? lc[i]![ch]! : -1;
-    out[20] = lf?.glow ? 1 : 0; out[21] = lf ? leafDensity(lf) : 0; out[22] = lf ? leafMax(lf) : 0;
+    out[20] = lf?.glow ? 1 : 0; out[21] = lf ? leafDensity(lf) : 0; out[22] = lf ? leafMax(lf) : 0; out[23] = lf ? leafFront(lf) : 0;
   }
-  sameLook(f: NonNullable<WeatherFrame['fall']>): boolean { const t = Points.tmp; Points.fill(t, f); for (let i = 0; i < 23; i++) if (t[i] !== this.look[i]) return false; return true; }
+  sameLook(f: NonNullable<WeatherFrame['fall']>): boolean { const t = Points.tmp; Points.fill(t, f); for (let i = 0; i < 24; i++) if (t[i] !== this.look[i]) return false; return true; }
   setLook(f: NonNullable<WeatherFrame['fall']>): void { Points.fill(this.look, f); }
   room(n: number): void { if (n * FX_STRIDE > this.packed0.length) { const grown = new Float32Array(n * 2 * FX_STRIDE); grown.set(this.packed0); this.packed0 = grown; } }
   // Los de este cuadro: con un corte, sin los puntos cuyo píxel es de lo que sustituye o de su borde dibujado
@@ -154,16 +157,23 @@ function fall(b: Baked, o: View, f: WeatherFrame, tick: number, Kx: number, Ky: 
 
 const leafDensity = (l: LeafFall): number => Math.max(0, Math.min(1, l.density));
 const leafMax = (l: LeafFall): number => Math.max(0, Math.min(2000, Math.floor(l.max ?? LEAF_MAX)));
-// Por paleta: 1 en los valores de las rampas que son copa, y el color de cada valor (r, g, b)
-const leafTables = new WeakMap<Palette, { canopy: Uint8Array; rgb: Uint8Array; any: boolean }>();
-function leafTable(p: Palette): { canopy: Uint8Array; rgb: Uint8Array; any: boolean } {
+const leafFront = (l: LeafFall): number => Math.max(0, Math.min(64, l.front ?? LEAF_FRONT));
+// Por paleta: 1 en los valores de las rampas que son copa, el color de cada valor (r, g, b), y de cada valor los dos tonos
+// más claros de su rampa (light, light2: el color de las hojas que no lo traen dado, que resalten contra la copa)
+interface LeafTable { canopy: Uint8Array; rgb: Uint8Array; light: Uint16Array; light2: Uint16Array; any: boolean }
+const leafTables = new WeakMap<Palette, LeafTable>();
+function leafTable(p: Palette): LeafTable {
   let t = leafTables.get(p);
   if (t) return t;
   const n = MAX_RAMPS * MAX_TONES + 1;
-  t = { canopy: new Uint8Array(n), rgb: new Uint8Array(n * 3), any: false };
+  t = { canopy: new Uint8Array(n), rgb: new Uint8Array(n * 3), light: new Uint16Array(n), light2: new Uint16Array(n), any: false };
   p.ramps.forEach((r, i) => {
-    const cs = rampOf(p, i).colors;
-    for (let k = 0; k < MAX_TONES; k++) { const c = rgbOf(cs[Math.min(k, cs.length - 1)]!), v = i * MAX_TONES + k + 1; t!.rgb[v * 3] = c[0]; t!.rgb[v * 3 + 1] = c[1]; t!.rgb[v * 3 + 2] = c[2]; }
+    const cs = rampOf(p, i).colors, lum: number[] = [];
+    for (let k = 0; k < MAX_TONES; k++) { const c = rgbOf(cs[Math.min(k, cs.length - 1)]!), v = i * MAX_TONES + k + 1; t!.rgb[v * 3] = c[0]; t!.rgb[v * 3 + 1] = c[1]; t!.rgb[v * 3 + 2] = c[2]; lum.push(c[0] * 299 + c[1] * 587 + c[2] * 114); }
+    // (los tonos de la rampa, del más claro al más oscuro; con un solo tono, los dos el mismo)
+    const used = Math.min(MAX_TONES, Math.max(1, cs.length)), order = [...Array(used).keys()].sort((x, y) => lum[y]! - lum[x]! || y - x);
+    const l1 = i * MAX_TONES + order[0]! + 1, l2 = i * MAX_TONES + order[Math.min(1, used - 1)]! + 1;
+    t!.light.fill(l1, i * MAX_TONES + 1, (i + 1) * MAX_TONES + 1); t!.light2.fill(l2, i * MAX_TONES + 1, (i + 1) * MAX_TONES + 1);
     if (rampMaterial(r).canopy) { t!.canopy.fill(1, i * MAX_TONES + 1, (i + 1) * MAX_TONES + 1); t!.any = true; }
   });
   leafTables.set(p, t);
@@ -171,15 +181,16 @@ function leafTable(p: Palette): { canopy: Uint8Array; rgb: Uint8Array; any: bool
 }
 
 // Por mundo, en cada trozo de columnas (CHUNK x CHUNK), lo que no cambia mientras no cambie el trozo: el suelo de cada columna
-// (floor: la z de lo primero que no es copa ni aire bajando desde lo más alto; zMin - 1 si no hay en 64), y las columnas cuyo
-// vóxel más alto es copa (cols, índices y * width + x), con la z donde nace su hoja (zb: debajo de lo que es copa sin hueco
-// desde arriba). Se vuelve a mirar si el trozo cambió (su versión)
+// (floor: la z de lo primero que no es copa ni aire bajando desde lo más alto; zMin - 1 si no hay en 64), y las columnas del
+// borde de una copa: su vóxel más alto es copa y el de alguna de sus 4 vecinas no (o se sale del mundo) (cols, índices
+// y * width + x), con lo de abajo de su copa (zb: lo que es copa sin hueco desde arriba) y hacia dónde da al exterior (out:
+// bits 1 +x, 2 -x, 4 +y, 8 -y, en el mundo). Se vuelve a mirar si el trozo o uno de sus 4 vecinos cambió (sus versiones, nv)
 // (y, por columna con copa, su fase y su número al azar, de los ruidos de su columna en el mundo: se guardan con la semilla y el
 // origen con que se sacaron, y se rehacen si cambian)
 // (cand: las hojas candidatas de una ventana de LEAF_EPOCH segundos: columna y vuelta de las que sueltan y están vivas en algún
 // momento de ella, con lo que no cambia en su vuelta; se rehace al cambiar de ventana o de semilla, origen, giro o densidad)
-interface LeafCand { epoch: number; key: string; n: number; li: Int32Array; lap: Float64Array; lx: Float64Array; ly: Float64Array; u: Float64Array; h1: Int32Array; v0: Int32Array }
-interface CanopyChunk { ver: number; cols: Int32Array; zb: Int16Array; floor: Int16Array; ph: Float64Array; r0: Float64Array; key: [number, number, number]; cand: LeafCand | null }
+interface LeafCand { epoch: number; key: string; n: number; li: Int32Array; lap: Float64Array; lx: Float64Array; ly: Float64Array; z0: Float64Array; u: Float64Array; h1: Int32Array; v0: Int32Array }
+interface CanopyChunk { ver: number; nv: [number, number, number, number]; cols: Int32Array; zb: Int16Array; out: Uint8Array; floor: Int16Array; ph: Float64Array; r0: Float64Array; key: [number, number, number]; cand: LeafCand | null }
 // (shifted: el corrimiento de s con que están las fichas: si la ventana se corrió, se corren con ella como sus versiones y sus
 // índices de columna se rehacen; lo que entra, sin ficha. Antes se rehacían todas tras cada corrimiento)
 const canopyChunks = new WeakMap<StaticVoxels, { recs: Array<CanopyChunk | null>; tab: Uint8Array; shifted: [number, number] }>();
@@ -196,9 +207,13 @@ function canopyChunk(s: StaticVoxels, tab: Uint8Array, c: number): CanopyChunk {
   if (!m || m.tab !== tab) canopyChunks.set(s, (m = { recs: new Array<CanopyChunk | null>(s.versions.length).fill(null), tab, shifted: [s.shiftedChunks[0], s.shiftedChunks[1]] }));
   else followShift(s, m);
   let r = m.recs[c];
-  if (r && r.ver === s.versions[c]) return r;
+  const cols = Math.ceil(s.width / CHUNK), rows = Math.ceil(s.depth / CHUNK), cx = c % cols, cy = (c - cx) / cols, V = s.versions;
+  const n0 = cx + 1 < cols ? V[c + 1]! : -1, n1 = cx > 0 ? V[c - 1]! : -1, n2 = cy + 1 < rows ? V[c + cols]! : -1, n3 = cy > 0 ? V[c - cols]! : -1;
+  if (r && r.ver === V[c] && r.nv[0] === n0 && r.nv[1] === n1 && r.nv[2] === n2 && r.nv[3] === n3) return r;
   leafStats.rebuilt++;
-  const cols = Math.ceil(s.width / CHUNK), X = (c % cols) * CHUNK, Y = Math.floor(c / cols) * CHUNK, got: number[] = [], zbs: number[] = [];
+  const X = cx * CHUNK, Y = cy * CHUNK, got: number[] = [], zbs: number[] = [], outs: number[] = [];
+  // (¿es copa lo más alto de la columna (x, y)? fuera del mundo, no)
+  const top = (x: number, y: number): boolean => { if (x < 0 || y < 0 || x >= s.width || y >= s.depth) return false; const h = s.height[y * s.width + x]!; return h > s.zMin && !!tab[s.get(x, y, h - 1)]; };
   const floor = new Int16Array(CHUNK * CHUNK).fill(s.zMin - 1);
   for (let y = Y; y < Math.min(Y + CHUNK, s.depth); y++) for (let x = X; x < Math.min(X + CHUNK, s.width); x++) {
     const h = s.height[y * s.width + x]!;
@@ -206,20 +221,24 @@ function canopyChunk(s: StaticVoxels, tab: Uint8Array, c: number): CanopyChunk {
     for (let k = 0; fl >= s.zMin && k < 64; k++, fl--) { const vv = s.get(x, y, fl); if (vv && !tab[vv]) break; }
     floor[(y - Y) * CHUNK + x - X] = fl;
     if (h > s.zMin && tab[s.get(x, y, h - 1)]) {
+      const o = (top(x + 1, y) ? 0 : 1) | (top(x - 1, y) ? 0 : 2) | (top(x, y + 1) ? 0 : 4) | (top(x, y - 1) ? 0 : 8);
+      if (!o) continue;
       let zb = h - 1;
       for (let k = 0; zb > s.zMin && k < 32 && tab[s.get(x, y, zb - 1)]; k++) zb--;
-      got.push(y * s.width + x); zbs.push(zb);
+      got.push(y * s.width + x); zbs.push(zb); outs.push(o);
     }
   }
-  r = { ver: s.versions[c]!, cols: Int32Array.from(got), zb: Int16Array.from(zbs), floor, ph: new Float64Array(got.length), r0: new Float64Array(got.length), key: [NaN, NaN, NaN], cand: null };
+  r = { ver: V[c]!, nv: [n0, n1, n2, n3], cols: Int32Array.from(got), zb: Int16Array.from(zbs), out: Uint8Array.from(outs), floor, ph: new Float64Array(got.length), r0: new Float64Array(got.length), key: [NaN, NaN, NaN], cand: null };
   m.recs[c] = r;
   return r;
 }
 
-// Las hojas que caen. Cada columna con copa arriba (el vóxel más alto es de una rampa canopy) suelta, en cada vuelta de
-// life * rest segundos, una hoja con probabilidad chance * densidad. Nace justo debajo de la copa de su columna, baja a
-// LEAF.speed llevada por el viento y meciéndose; se ve donde su vóxel está vacío y hasta que llega al suelo: lo primero de su
-// columna que no es copa ni aire, bajando desde arriba. Un punto de canto o dos de plano, a un lado. Todo sale del tick, la
+// Las hojas que caen. Cada columna del borde de una copa (el vóxel más alto es de una rampa canopy y el de una vecina no)
+// suelta, en cada vuelta de life * rest segundos, una hoja con probabilidad chance * densidad. Nace por fuera de la copa, en
+// la columna vecina de uno de sus lados de fuera que no da la espalda a la cámara (hacia +y de la vista; las de detrás no se
+// verían), a una altura entre lo de abajo y lo de arriba de la copa; baja a LEAF.speed llevada por el viento y meciéndose;
+// se ve donde su vóxel está vacío y hasta que llega al suelo: lo primero de su columna que no es copa ni aire, bajando desde
+// arriba. Un punto de canto o dos de plano, a un lado. Todo sale del tick, la
 // semilla y lo alto de las columnas, con los ruidos anclados al mundo (la columna más el origen de la ventana). Solo se
 // recorren las columnas con copa de los trozos que pueden dar algo a la vista (canopyChunk): lo que cuesta va con las
 // copas, no con la vista
@@ -228,12 +247,16 @@ function canopyChunk(s: StaticVoxels, tab: Uint8Array, c: number): CanopyChunk {
 // columna donde nace (en la vista), su prisa (u), su ruido de color (h1) y el vóxel de su copa. Mismas cuentas que si se
 // sacaran en cada paso: lo que sale es lo mismo
 let LEAF_EPOCH = 0.5;
+const DIRX = [1, -1, 0, 0], DIRY = [0, 0, 1, -1];
 // (para probar: otra ventana; muy pequeña, cada paso saca sus candidatas, que es lo mismo que sin ellas)
 export function setLeafEpoch(sec: number): void { LEAF_EPOCH = sec; }
 function leafCandidates(rec: CanopyChunk, epoch: number, key: string, sw: number, keyX: number, keyY: number, seed: number, period: number, wantP: number,
   turned: boolean, ax: number, ay: number, bx: number, by: number, cx_: number, cy_: number, s: StaticVoxels, heights: Int16Array): LeafCand {
   const s0 = epoch * LEAF_EPOCH, s1 = s0 + LEAF_EPOCH, list = rec.cols, L: number[] = [], lis: number[] = [];
+  // (los lados de fuera de cada columna que no dan la espalda a la cámara: su dirección en la vista no va hacia +y)
+  const ok = (o: number): number => { let m = 0; for (let d = 0; d < 4; d++) if (o & (1 << d)) { const wx = DIRX[d]!, wy = DIRY[d]!; if ((turned ? wx * cx_ + wy * cy_ : wy) <= 0) m |= 1 << d; } return m; };
   for (let li = 0; li < list.length; li++) {
+    if (!ok(rec.out[li]!)) continue;
     const ph = rec.ph[li]!;
     // (la vuelta lap está viva de (lap - ph) * period a eso más life: las que se solapan con [s0, s1])
     const a = Math.floor(ph + (s0 - LEAF.life) / period), z = Math.floor(ph + s1 / period);
@@ -243,14 +266,21 @@ function leafCandidates(rec: CanopyChunk, epoch: number, key: string, sw: number
       lis.push(li); L.push(lap);
     }
   }
-  const n = lis.length, C: LeafCand = { epoch, key, n, li: Int32Array.from(lis), lap: Float64Array.from(L), lx: new Float64Array(n), ly: new Float64Array(n), u: new Float64Array(n), h1: new Int32Array(n), v0: new Int32Array(n) };
+  const n = lis.length, C: LeafCand = { epoch, key, n, li: Int32Array.from(lis), lap: Float64Array.from(L), lx: new Float64Array(n), ly: new Float64Array(n), z0: new Float64Array(n), u: new Float64Array(n), h1: new Int32Array(n), v0: new Int32Array(n) };
   for (let k = 0; k < n; k++) {
     const li = lis[k]!, lap = L[k]!, c0 = list[li]!, sx0 = c0 % sw, sy0 = (c0 - sx0) / sw, hx = sx0 + keyX, hy = sy0 + keyY;
     C.h1[k] = hash30(hx + lap * 7919, hy, seed + 1);
-    // De dónde sale: un punto al azar de su columna, en la vista
+    // De dónde sale: un punto al azar de la columna vecina de uno de sus lados de fuera (de los que se ven), en la vista, y una
+    // altura entre lo de abajo de su copa y lo de arriba
+    const m = ok(rec.out[li]!), bits = (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1);
+    let pick = hash30(hx, hy + lap * 6007, seed + 6) % bits, d = 0;
+    for (; d < 4; d++) if (m & (1 << d) && pick-- === 0) break;
     const fx = hash30(hx, hy + lap * 7919, seed + 2) / HASH_ONE, fy = hash30(hx, hy + lap * 104729, seed + 3) / HASH_ONE;
-    if (turned) { const px = sx0 + fx, py = sy0 + fy; C.lx[k] = (px - ax) * bx + (py - ay) * by; C.ly[k] = (px - ax) * cx_ + (py - ay) * cy_; }
-    else { C.lx[k] = sx0 + fx; C.ly[k] = sy0 + fy; }
+    const px = sx0 + DIRX[d]! + fx, py = sy0 + DIRY[d]! + fy;
+    if (turned) { C.lx[k] = (px - ax) * bx + (py - ay) * by; C.ly[k] = (px - ax) * cx_ + (py - ay) * cy_; }
+    else { C.lx[k] = px; C.ly[k] = py; }
+    const zb = rec.zb[li]!;
+    C.z0[k] = zb + (heights[c0]! - zb) * (hash30(hx + lap * 2971, hy, seed + 7) / HASH_ONE);
     C.v0[k] = s.get(sx0, sy0, heights[c0]! - 1);
     C.u[k] = hash30(hx, hy + lap * 3571, seed + 4) / HASH_ONE;
   }
@@ -290,7 +320,9 @@ function leafFall(b: Baked, o: View, f: WeatherFrame, tick: number, Kx: number, 
   };
   const w = f.weather, lv = w.levels(tick), wind = cam ? cam.dirToView(lv.wind[0], lv.wind[1]) : lv.wind;
   const vxw = wind[0]! * LEAF.drift, vyw = wind[1]! * LEAF.drift, secs = tick / 60, period = LEAF.life * LEAF.rest, seed = (w.seed ^ 0x5bd1e995) | 0;
-  const max = leafMax(lf), wantP = leafDensity(lf) * LEAF.chance;
+  const max = leafMax(lf), wantP = Math.min(1, leafDensity(lf) * LEAF.chance);
+  // (el adelanto: front vóxeles hacia la cámara por la recta de su píxel, -y y +a z: el mismo píxel, más cerca)
+  const fy = -leafFront(lf), fz = leafFront(lf) * a, size = LEAF.size;
   // (los ruidos van por columna del mundo: con los vóxeles del mundo, más el origen de la ventana; si no, por columna de la vista
   // más su desplazamiento)
   const [ox, oy] = f.origin ?? [0, 0], keyX = turned ? ox : Kx, keyY = turned ? oy : Ky;
@@ -326,23 +358,21 @@ function leafFall(b: Baked, o: View, f: WeatherFrame, tick: number, Kx: number, 
       const t = (phase - lap) * period;
       if (t >= LEAF.life) continue;
       const h1 = C.h1[k]!, lx = C.lx[k]!, ly = C.ly[k]!, v0 = C.v0[k]!, u = C.u[k]!;
-      // Nace justo debajo de la copa de su columna (canopyChunk.zb): así se ve desde que nace
-      const zb = rec.zb[li]!;
-      // Su movimiento: baja (con su propia prisa), el viento la lleva, se mece a un lado y gira
-      const z = zb - 0.25 - LEAF.speed * (0.75 + 0.5 * u) * t;
+      // Su movimiento: baja (con su propia prisa) desde donde nace, el viento la lleva, se mece a un lado y gira
+      const z = C.z0[k]! - LEAF.speed * (0.75 + 0.5 * u) * t;
       const ph = u * 6.283, sway = LEAF.flutter * Math.sin(6.283 * LEAF.hz * t + ph);
       const x = lx + vxw * t + sway, y = ly + vyw * t;
       const py = O - a * y - z;
       if (x < o.vx - 2 || py < o.vy - 2 || x >= o.vx + o.vw + 1 || py >= o.vy + o.vh + 2) continue;
       if (!seen(x, y, z)) continue;
-      // El color: el suyo (dos, por la semilla) o dos tonos de la rampa de su copa
+      // El color: el suyo (dos, por la semilla) o los dos tonos más claros de la rampa de su copa
       const pick = (h1 >> 9) & 1;
       let r: number, gg: number, bb: number;
       if (own) { r = look[14 + pick * 3]!; gg = look[15 + pick * 3]!; bb = look[16 + pick * 3]!; }
-      else { const vv = pick ? v0 + (((v0 - 1) % MAX_TONES) + 1 < MAX_TONES ? 1 : 0) : v0; r = tab.rgb[vv * 3]!; gg = tab.rgb[vv * 3 + 1]!; bb = tab.rgb[vv * 3 + 2]!; }
+      else { const vv = pick ? tab.light2[v0]! : tab.light[v0]!; r = tab.rgb[vv * 3]!; gg = tab.rgb[vv * 3 + 1]!; bb = tab.rgb[vv * 3 + 2]!; }
       const flat = Math.abs(Math.cos(6.283 * LEAF.flip * t + ph * 1.7)) > 0.4;
       for (let p = 0; p < (flat && seen(x + 1, y, z) ? 2 : 1); p++) {
-        d[q] = x + p; d[q + 1] = y; d[q + 2] = z; d[q + 3] = r; d[q + 4] = gg; d[q + 5] = bb; d[q + 6] = 1; d[q + 7] = glow; d[q + 8] = 1;
+        d[q] = x + p; d[q + 1] = y + fy; d[q + 2] = z + fz; d[q + 3] = r; d[q + 4] = gg; d[q + 5] = bb; d[q + 6] = size; d[q + 7] = glow; d[q + 8] = 1;
         q += FX_STRIDE;
       }
       n++;
