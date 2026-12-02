@@ -194,6 +194,72 @@ describe('hojas que caen', () => {
     expect(over).toBeGreaterThan(over0);
   });
 
+  it('el tope se reparte por toda la vista: con muchas copas, las hojas salen por todas partes, no solo en los primeros trozos', () => {
+    const { b } = setup();
+    const max = 10, rows = new Array(8).fill(0), cols = new Array(8).fill(0);
+    let n = 0, frames = 0;
+    for (let tick = 0; tick < 6000; tick += 17) {
+      const got = new Set(pts(b, { weather: W({}), tick, fall: leaves({ max }) }).map((p) => `${Math.floor(p[0]!)},${Math.floor(p[1]!)},${p[2]!.toFixed(3)}`));
+      for (const k of got) { const [x, y] = k.split(',').map(Number); rows[Math.min(7, Math.max(0, Math.floor(y! / 16)))]++; cols[Math.min(7, Math.max(0, Math.floor(x! / 16)))]++; }
+      n += got.size; frames++;
+    }
+    console.log(`tope ${max}: hojas por cuadro ${(n / frames).toFixed(2)}, por filas de trozos ${rows.join(' ')}, por columnas ${cols.join(' ')}`);
+    // (cerca del tope, sin pasarlo, y en todas las filas y columnas de trozos: cada una con al menos la mitad de lo que le toca)
+    expect(n / frames).toBeGreaterThan(max * 0.4);
+    expect(n / frames).toBeLessThanOrEqual(max);
+    for (const r of [...rows, ...cols]) expect(r).toBeGreaterThan(n / 8 / 2);
+  });
+
+  it('el tope con una vista que es parte del mundo: cuenta lo que cae en ella; y al cambiar el tope, lo mismo que un mundo nuevo', () => {
+    const { b } = setup();
+    const max = 6, part = (bb: Baked, tick: number, m: number) => {
+      const o = { ...opts(bb, { weather: W({}), tick, fall: leaves({ max: m }) }), vx: 40, vy: 30, vw: 64, vh: 48 };
+      const src = fallSource(bb, o, null), r: number[][] = [];
+      if (src) for (let k = 0; k < src.count; k++) r.push([...src.packed.subarray(k * FX_STRIDE, (k + 1) * FX_STRIDE)]);
+      return r;
+    };
+    let n = 0, frames = 0;
+    for (let tick = 0; tick < 6000; tick += 17) { n += new Set(part(b, tick, max).map((p) => p.slice(0, 3).join())).size; frames++; }
+    console.log(`vista parcial, tope ${max}: hojas por cuadro ${(n / frames).toFixed(2)}`);
+    expect(n / frames).toBeGreaterThan(max * 0.4);
+    expect(n / frames).toBeLessThanOrEqual(max);
+    // (sin tope, con viento fuerte: en el recuadro de la vista, las mismas que con la vista entera; los trozos que se recorren
+    // no se dejan las que el viento o la caída meten en ella)
+    const full = setup().b, inside = (p: number[]) => { const [sx, sy] = full.cam.project(p[0]!, p[1]!, p[2]!); return sx >= 48 && sx < 112 && sy >= 32 && sy < 80; };
+    for (const wind of [[0.9, 0.4], [-0.9, -0.5], [0.9, 0], [0, 0]] as Array<[number, number]>) for (let tick = 0; tick < 2400; tick += 31) {
+      const fr = { weather: W({ wind }), tick, fall: leaves({ max: 5000 }) };
+      const src = fallSource(b, { ...opts(b, fr), vx: 48, vy: 32, vw: 64, vh: 48 }, null), got: string[] = [];
+      if (src) for (let k = 0; k < src.count; k++) { const p = [...src.packed.subarray(k * FX_STRIDE, (k + 1) * FX_STRIDE)]; if (inside(p)) got.push(p.slice(0, 3).join()); }
+      const ref = pts(full, fr).filter(inside).map((p) => p.slice(0, 3).join());
+      expect([wind, tick, got.sort()]).toEqual([wind, tick, ref.sort()]);
+    }
+    // (con el tope que aclara y luego sin él, en el mismo instante: las candidatas no se quedan con las de antes)
+    const other = setup().b;
+    for (const tick of [300, 302, 900]) { part(b, tick, 3); expect([tick, part(b, tick, 5000)]).toEqual([tick, part(other, tick, 5000)]); }
+  });
+
+  it('una vista justo debajo de una copa alta: le llegan las hojas que caen de ella (el trozo de la copa se recorre)', () => {
+    const mk = () => {
+      const t = setup(0, true, true);
+      for (let z = 3; z < 25; z++) t.s.set(24, 100, z, material(1, 1));
+      for (let z = 25; z < 28; z++) for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) t.s.set(24 + dx, 100 + dy, z, material(2, 1));
+      return t;
+    };
+    const { b } = mk(), full = mk().b;
+    // (la vista empieza por debajo de lo de abajo de la copa, con el margen de un trozo)
+    const top = Math.ceil((b.cam.project(24, 90, 25)[1] + 8) / 16) * 16, inside = (p: number[]) => { const [sx, sy] = full.cam.project(p[0]!, p[1]!, p[2]!); return sx >= 0 && sx < 64 && sy >= top && sy < top + 32; };
+    let n = 0;
+    for (let tick = 0; tick < 6000; tick += 5) {
+      const fr = { weather: W({}), tick, fall: leaves({ max: 5000 }) };
+      const src = fallSource(b, { ...opts(b, fr), vx: 0, vy: top, vw: 64, vh: 32 }, null), got: string[] = [];
+      if (src) for (let k = 0; k < src.count; k++) { const p = [...src.packed.subarray(k * FX_STRIDE, (k + 1) * FX_STRIDE)]; if (inside(p)) got.push(p.slice(0, 3).join()); }
+      const ref = pts(full, fr).filter(inside).map((p) => p.slice(0, 3).join());
+      expect([tick, got.sort()]).toEqual([tick, ref.sort()]);
+      n += ref.length;
+    }
+    expect(n).toBeGreaterThan(20);
+  });
+
   it('la densidad y el tope', () => {
     const { b } = setup();
     const count = (l: Partial<LeafFall>) => { let n = 0; for (let tick = 0; tick < 1200; tick += 41) n += pts(b, { weather: W({}), tick, fall: leaves(l) }).length; return n; };

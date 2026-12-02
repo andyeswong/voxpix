@@ -190,7 +190,8 @@ function leafTable(p: Palette): LeafTable {
 // (cand: las hojas candidatas de una ventana de LEAF_EPOCH segundos: columna y vuelta de las que sueltan y están vivas en algún
 // momento de ella, con lo que no cambia en su vuelta; se rehace al cambiar de ventana o de semilla, origen, giro o densidad)
 interface LeafCand { epoch: number; key: string; n: number; li: Int32Array; lap: Float64Array; lx: Float64Array; ly: Float64Array; z0: Float64Array; u: Float64Array; h1: Int32Array; v0: Int32Array }
-interface CanopyChunk { ver: number; nv: [number, number, number, number]; cols: Int32Array; zb: Int16Array; out: Uint8Array; floor: Int16Array; ph: Float64Array; r0: Float64Array; key: [number, number, number]; cand: LeafCand | null }
+// (zlo, zhi: lo más bajo de abajo de sus copas y lo más alto de arriba, para saber cuánto de él cae en la vista)
+interface CanopyChunk { ver: number; nv: [number, number, number, number]; cols: Int32Array; zb: Int16Array; out: Uint8Array; zlo: number; zhi: number; floor: Int16Array; ph: Float64Array; r0: Float64Array; key: [number, number, number]; cand: LeafCand | null }
 // (shifted: el corrimiento de s con que están las fichas: si la ventana se corrió, se corren con ella como sus versiones y sus
 // índices de columna se rehacen; lo que entra, sin ficha. Antes se rehacían todas tras cada corrimiento)
 const canopyChunks = new WeakMap<StaticVoxels, { recs: Array<CanopyChunk | null>; tab: Uint8Array; shifted: [number, number] }>();
@@ -212,6 +213,7 @@ function canopyChunk(s: StaticVoxels, tab: Uint8Array, c: number): CanopyChunk {
   if (r && r.ver === V[c] && r.nv[0] === n0 && r.nv[1] === n1 && r.nv[2] === n2 && r.nv[3] === n3) return r;
   leafStats.rebuilt++;
   const X = cx * CHUNK, Y = cy * CHUNK, got: number[] = [], zbs: number[] = [], outs: number[] = [];
+  let zlo = Infinity, zhi = -Infinity;
   // (¿es copa lo más alto de la columna (x, y)? fuera del mundo, no)
   const top = (x: number, y: number): boolean => { if (x < 0 || y < 0 || x >= s.width || y >= s.depth) return false; const h = s.height[y * s.width + x]!; return h > s.zMin && !!tab[s.get(x, y, h - 1)]; };
   const floor = new Int16Array(CHUNK * CHUNK).fill(s.zMin - 1);
@@ -225,10 +227,10 @@ function canopyChunk(s: StaticVoxels, tab: Uint8Array, c: number): CanopyChunk {
       if (!o) continue;
       let zb = h - 1;
       for (let k = 0; zb > s.zMin && k < 32 && tab[s.get(x, y, zb - 1)]; k++) zb--;
-      got.push(y * s.width + x); zbs.push(zb); outs.push(o);
+      got.push(y * s.width + x); zbs.push(zb); outs.push(o); zlo = Math.min(zlo, zb); zhi = Math.max(zhi, h);
     }
   }
-  r = { ver: V[c]!, nv: [n0, n1, n2, n3], cols: Int32Array.from(got), zb: Int16Array.from(zbs), out: Uint8Array.from(outs), floor, ph: new Float64Array(got.length), r0: new Float64Array(got.length), key: [NaN, NaN, NaN], cand: null };
+  r = { ver: V[c]!, nv: [n0, n1, n2, n3], cols: Int32Array.from(got), zb: Int16Array.from(zbs), out: Uint8Array.from(outs), zlo, zhi, floor, ph: new Float64Array(got.length), r0: new Float64Array(got.length), key: [NaN, NaN, NaN], cand: null };
   m.recs[c] = r;
   return r;
 }
@@ -247,6 +249,9 @@ function canopyChunk(s: StaticVoxels, tab: Uint8Array, c: number): CanopyChunk {
 // columna donde nace (en la vista), su prisa (u), su ruido de color (h1) y el vóxel de su copa. Mismas cuentas que si se
 // sacaran en cada paso: lo que sale es lo mismo
 let LEAF_EPOCH = 0.5;
+// (por mundo: los trozos que se recorren con una vista y lo que se espera de ellos; ver leafFall)
+const NO_I = new Int32Array(0), NO_F = new Float64Array(0);
+const visits = new WeakMap<StaticVoxels, { key: string; tab: Uint8Array; vers: Int32Array; list: Int32Array; expect: number }>();
 const DIRX = [1, -1, 0, 0], DIRY = [0, 0, 1, -1];
 // (para probar: otra ventana; muy pequeña, cada paso saca sus candidatas, que es lo mismo que sin ellas)
 export function setLeafEpoch(sec: number): void { LEAF_EPOCH = sec; }
@@ -266,7 +271,10 @@ function leafCandidates(rec: CanopyChunk, epoch: number, key: string, sw: number
       lis.push(li); L.push(lap);
     }
   }
-  const n = lis.length, C: LeafCand = { epoch, key, n, li: Int32Array.from(lis), lap: Float64Array.from(L), lx: new Float64Array(n), ly: new Float64Array(n), z0: new Float64Array(n), u: new Float64Array(n), h1: new Int32Array(n), v0: new Int32Array(n) };
+  const n = lis.length;
+  // (sin ninguna, sin crear nada: con el tope aclarando, la mayoría de los trozos)
+  if (!n) return { epoch, key, n, li: NO_I, lap: NO_F, lx: NO_F, ly: NO_F, z0: NO_F, u: NO_F, h1: NO_I, v0: NO_I };
+  const C: LeafCand = { epoch, key, n, li: Int32Array.from(lis), lap: Float64Array.from(L), lx: new Float64Array(n), ly: new Float64Array(n), z0: new Float64Array(n), u: new Float64Array(n), h1: new Int32Array(n), v0: new Int32Array(n) };
   for (let k = 0; k < n; k++) {
     const li = lis[k]!, lap = L[k]!, c0 = list[li]!, sx0 = c0 % sw, sy0 = (c0 - sx0) / sw, hx = sx0 + keyX, hy = sy0 + keyY;
     C.h1[k] = hash30(hx + lap * 7919, hy, seed + 1);
@@ -289,7 +297,8 @@ function leafCandidates(rec: CanopyChunk, epoch: number, key: string, sw: number
 
 // (para medir: lo acumulado de las llamadas que generan hojas: cuántas, trozos con copa y columnas recorridos, hojas que
 // salen y milisegundos)
-export const leafStats = { calls: 0, chunks: 0, columns: 0, leaves: 0, ms: 0, rebuilt: 0 };
+// (thin: lo que se aclararon en la última llamada para no pasar del tope, 1 si nada)
+export const leafStats = { calls: 0, chunks: 0, columns: 0, leaves: 0, ms: 0, rebuilt: 0, thin: 1 };
 function leafFall(b: Baked, o: View, f: WeatherFrame, tick: number, Kx: number, Ky: number, lf: LeafFall, out: Points): void {
   const s = f.solid ?? b.source, tab = leafTable(s.palette);
   if (!tab.any) return;
@@ -320,26 +329,72 @@ function leafFall(b: Baked, o: View, f: WeatherFrame, tick: number, Kx: number, 
   };
   const w = f.weather, lv = w.levels(tick), wind = cam ? cam.dirToView(lv.wind[0], lv.wind[1]) : lv.wind;
   const vxw = wind[0]! * LEAF.drift, vyw = wind[1]! * LEAF.drift, secs = tick / 60, period = LEAF.life * LEAF.rest, seed = (w.seed ^ 0x5bd1e995) | 0;
-  const max = leafMax(lf), wantP = Math.min(1, leafDensity(lf) * LEAF.chance);
+  const max = leafMax(lf);
+  let wantP = Math.min(1, leafDensity(lf) * LEAF.chance);
   // (el adelanto: front vóxeles hacia la cámara por la recta de su píxel, -y y +a z: el mismo píxel, más cerca)
   const fy = -leafFront(lf), fz = leafFront(lf) * a, size = LEAF.size;
   // (los ruidos van por columna del mundo: con los vóxeles del mundo, más el origen de la ventana; si no, por columna de la vista
   // más su desplazamiento)
   const [ox, oy] = f.origin ?? [0, 0], keyX = turned ? ox : Kx, keyY = turned ? oy : Ky;
   // (lo que hace distintas las candidatas además de la ventana: la densidad y el giro)
-  const ckey = `${wantP}|${LEAF_EPOCH}|${turned ? [ax, ay, bx, by, cx_, cy_].join() : ''}`;
+  const ckeyOf = (p: number) => `${p}|${LEAF_EPOCH}|${turned ? [ax, ay, bx, by, cx_, cy_].join() : ''}`;
+  // Qué parte (0..1) de un trozo del mundo (su esquina X, Y; sus copas de z0 a z1) cae en la vista: su recuadro en la imagen.
+  // Con margen (mx en x, my en la y del mundo), 1 si lo toca y 0 si no
+  const inView = (X: number, Y: number, z0: number, z1: number, mgx = 0, mgy = 0): number => {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let k = 0; k < 4; k++) {
+      const wx = X + (k & 1) * CHUNK, wy = Y + (k >> 1) * CHUNK;
+      const vx = turned ? (wx - ax) * bx + (wy - ay) * by : wx, vy = turned ? (wx - ax) * cx_ + (wy - ay) * cy_ : wy;
+      x0 = Math.min(x0, vx); x1 = Math.max(x1, vx); y0 = Math.min(y0, vy); y1 = Math.max(y1, vy);
+    }
+    const sx0 = x0 - mgx, sx1 = x1 + mgx, sy0 = O - a * (y1 + mgy) - z1, sy1 = O - a * (y0 - mgy) - z0;
+    const ox = Math.min(sx1, o.vx + o.vw) - Math.max(sx0, o.vx), oy = Math.min(sy1, o.vy + o.vh) - Math.max(sy0, o.vy);
+    if (mgx || mgy) return ox <= -4 || oy <= -4 ? 0 : 1;
+    return ox <= 0 || oy <= 0 ? 0 : (ox * oy) / ((sx1 - sx0) * (sy1 - sy0));
+  };
   // Lo que puede dar algo a la vista: las columnas de la vista, más lo que lleva el viento en una vida, y las filas cuyo aire
   // cae en ella; en el mundo, los trozos que tocan ese recuadro
   const mx = Math.abs(vxw) * LEAF.life + LEAF.flutter + 2, my = Math.abs(vyw) * LEAF.life + 2;
   const lo = (O - (o.vy + o.vh) - s.zMax - 1) / a - my, hi = (O - o.vy - s.zMin) / a + my;
   const k0 = toWorld(o.vx - mx, lo), k1 = toWorld(o.vx + o.vw + mx, hi);
   const gx0 = Math.max(0, Math.min(k0[0], k1[0])), gx1 = Math.min(sw - 1, Math.max(k0[0], k1[0])), gy0 = Math.max(0, Math.min(k0[1], k1[1])), gy1 = Math.min(sdep - 1, Math.max(k0[1], k1[1]));
+  // El tope, repartido por toda la vista: las hojas que se esperan en ella (por trozo, sus columnas del borde por lo que de
+  // él cae en la vista, por wantP y por la parte de cada vuelta que una hoja vive); si pasan del tope, se aclaran por igual
+  // (wantP más baja, en cuartos de octava hacia abajo: no cambia con cada paso de la vista, y las que quedan son de las de
+  // antes). Si no, el recorrido llenaba el tope con los primeros trozos y el resto de la vista se quedaba sin ninguna
+  // (y los trozos que se recorren: los que tienen copa y, con lo que una hoja baja y lo que el viento la lleva en su vida,
+  // pueden dar algo a la vista; las filas posibles van de zMin a zMax, pero sus copas están a una altura)
+  // (se guardan con la vista, los márgenes redondeados hacia arriba (más trozos que no dan nada: lo mismo), el giro y las
+  // versiones de los trozos y sus vecinos: mientras no cambian, no se vuelven a mirar)
+  const qmx = Math.ceil(mx / 4) * 4, qmy = Math.ceil(my / 4) * 4, fallZ = LEAF.speed * 1.25 * LEAF.life + 1;
+  const kx0 = Math.max(0, Math.floor(gx0 / CHUNK) - 1), kx1 = Math.min(wcols - 1, Math.floor(gx1 / CHUNK) + 1), ky0 = Math.max(0, Math.floor(gy0 / CHUNK) - 1), ky1 = Math.min(Math.ceil(sdep / CHUNK) - 1, Math.floor(gy1 / CHUNK) + 1);
+  const vkey = `${o.vx},${o.vy},${o.vw},${o.vh},${qmx},${qmy},${a},${O},${turned ? [ax, ay, bx, by, cx_, cy_].join() : ''},${gx0},${gx1},${gy0},${gy1}`;
+  let vc = visits.get(s);
+  let same = !!vc && vc.key === vkey && vc.tab === tab.canopy;
+  if (same) { const sv = vc!.vers; for (let ky = ky0, i = 0; ky <= ky1 && same; ky++) for (let kx = kx0; kx <= kx1; kx++, i++) if (sv[i] !== vers[ky * wcols + kx]) { same = false; break; } }
+  if (!same) {
+    const list: number[] = [], sv: number[] = [];
+    let e = 0;
+    for (let ky = Math.floor(gy0 / CHUNK); ky <= Math.floor(gy1 / CHUNK); ky++) for (let kx = Math.floor(gx0 / CHUNK); kx <= Math.floor(gx1 / CHUNK); kx++) {
+      const rec = canopyChunk(s, tab.canopy, ky * wcols + kx);
+      if (!rec.cols.length || !inView(kx * CHUNK, ky * CHUNK, rec.zlo - fallZ, rec.zhi, qmx, qmy)) continue;
+      list.push(ky * wcols + kx);
+      e += rec.cols.length * inView(kx * CHUNK, ky * CHUNK, rec.zlo, rec.zhi);
+    }
+    for (let ky = ky0; ky <= ky1; ky++) for (let kx = kx0; kx <= kx1; kx++) sv.push(vers[ky * wcols + kx]!);
+    visits.set(s, (vc = { key: vkey, tab: tab.canopy, vers: Int32Array.from(sv), list: Int32Array.from(list), expect: e }));
+  }
+  const visit = vc!.list;
+  let expect = vc!.expect;
+  expect *= wantP * LEAF.life / period;
+  if (expect > max) wantP *= max > 0 ? 2 ** (Math.floor(Math.log2(max / expect) * 4) / 4) : 0;
+  leafStats.thin = expect > max ? max / expect : 1;
   out.room(out.all + max * 2);
   const d = out.packed0, look = out.look, glow = look[20]!, own = look[14]! >= 0;
   let q = out.all * FX_STRIDE, n = 0;
-  for (let ky = Math.floor(gy0 / CHUNK); ky <= Math.floor(gy1 / CHUNK) && n < max; ky++) for (let kx = Math.floor(gx0 / CHUNK); kx <= Math.floor(gx1 / CHUNK) && n < max; kx++) {
-    const rec = canopyChunk(s, tab.canopy, ky * wcols + kx), list = rec.cols;
-    if (!list.length) continue;
+  const ckey = ckeyOf(wantP);
+  for (let vi = 0; vi < visit.length && n < max; vi++) {
+    const rec = canopyChunk(s, tab.canopy, visit[vi]!), list = rec.cols;
     leafStats.chunks++;
     if (rec.key[0] !== seed || rec.key[1] !== keyX || rec.key[2] !== keyY) {
       for (let li = 0; li < list.length; li++) { const c0 = list[li]!, sx0 = c0 % sw, sy0 = (c0 - sx0) / sw; rec.ph[li] = hash30(sx0 + keyX, sy0 + keyY, seed) / HASH_ONE; rec.r0[li] = hash30(sx0 + keyX, sy0 + keyY, seed + 5) / HASH_ONE; }

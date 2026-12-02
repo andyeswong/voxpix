@@ -2109,6 +2109,12 @@ fall: { leaves: { density: 1, max: 160, colors: [[200, 80, 20], [230, 160, 40]],
   son, dónde nace la hoja, el suelo de cada columna, su fase y su número al azar) se guarda por trozo hasta que cambian el
   trozo o uno de sus cuatro vecinos (el borde de una copa mira la columna de al lado): por columna y paso no se calcula ningún ruido. Con densidad 0, nada. Lo que cuesta va con las copas, no con la vista.
   Además del cálculo, cada punto se proyecta y se sube en cada cuadro como una gota: `max` (160) es el tope de hojas.
+- El tope se reparte por toda la vista: se cuentan las hojas que se esperan en ella (las columnas del borde de cada trozo por
+  lo que de él cae en la vista) y, si pasan de `max`, se aclaran por igual, como con menos densidad (en cuartos de octava,
+  para que no cambie a cada paso de la vista; las que quedan son de las que había). Así se quedan algo por debajo del tope.
+  Solo se recorren los trozos cuyas copas, con lo que bajan y lo que las lleva el viento, pueden dar algo a la vista; esa
+  lista se guarda mientras no cambian la vista ni los trozos.
+  `leafStats.thin` dice cuánto se aclararon en la última llamada.
 - Con lluvia o nieve a la vez, las gotas son las mismas: las hojas van detrás, con su propio tope.
 
 ### El agua con el clima
