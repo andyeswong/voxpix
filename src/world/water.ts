@@ -809,16 +809,19 @@ export const ICE_CELLS = 17;                     // celdas: mayor que el alcance
 // (para medir: llamadas, celdas miradas y veces rehecho entero y por recuadros. Sin reloj: este módulo es de la simulación)
 export const iceFieldStats = { calls: 0, scanned: 0, full: 0, partial: 0 };
 type ChangeLog = (v: number) => { v: number; all: boolean; shift: [number, number] | null; box: [number, number, number, number] | null };
-interface IceEntry { mask: Uint8Array; field: Int32Array; version: number; gw: number; gh: number; rect: [number, number, number, number] | null; sv: number; dv: number }
+// (last: lo que hizo la última vez que cambió: el corrimiento y los recuadros rehechos, en celdas de ahora; null si lo rehízo
+// entero. Quien guarda una copia del campo de la versión anterior la corre y copia esos recuadros, y queda igual)
+type IceLast = { shift: [number, number] | null; rects: Array<[number, number, number, number]> } | null;
+interface IceEntry { mask: Uint8Array; field: Int32Array; version: number; gw: number; gh: number; rect: [number, number, number, number] | null; sv: number; dv: number; last: IceLast }
 const iceFields = new WeakMap<WaterGrid, IceEntry>();
-export function iceField(w: WaterGrid): { field: Int32Array; version: number; rect: readonly [number, number, number, number] | null } {
+export function iceField(w: WaterGrid): { field: Int32Array; version: number; rect: readonly [number, number, number, number] | null; last: IceLast } {
   iceFieldStats.calls++;
   const gw = w.gw, gh = w.gh, N = gw * gh, sim = w.sim, K = ICE_CELLS;
   const src = w as WaterGrid & { staticSince?: ChangeLog; depthSince?: ChangeLog; hidden?: Uint8Array };
   const hidden = src.hidden ?? null, logs = src.staticSince && src.depthSince ? src : null;
   const shoreAt = (i: number): number => (sim.solid[i] || (sim.depth[i]! < WATER_SHOW && !(hidden && hidden[i])) || !w.basin[i] ? 1 : 0);
-  let e = iceFields.get(w), all = false, shifted = false;
-  if (!e || e.gw !== gw || e.gh !== gh) { iceFields.set(w, (e = { mask: new Uint8Array(N), field: new Int32Array(N), version: 0, gw, gh, rect: null, sv: -1, dv: -1 })); all = true; }
+  let e = iceFields.get(w), all = false, shifted: [number, number] | null = null;
+  if (!e || e.gw !== gw || e.gh !== gh) { iceFields.set(w, (e = { mask: new Uint8Array(N), field: new Int32Array(N), version: 0, gw, gh, rect: null, sv: -1, dv: -1, last: null })); all = true; }
   // Las cajas que mirar (en celdas de ahora) y las que rehacer aunque su máscara no cambie (lo de un corrimiento: cada una
   // por su lado)
   let x0 = gw, y0 = gh, x1 = -1, y1 = -1;
@@ -833,7 +836,7 @@ export function iceField(w: WaterGrid): { field: Int32Array; version: number; re
       const sh = st.shift ?? dp.shift;
       if (sh) {
         const [dx, dy] = sh;
-        shifted = true;
+        shifted = [dx, dy];
         shiftGrid(e.mask, gw, gh, 1, dx, dy, 1);
         shiftGrid(e.field, gw, gh, 1, dx, dy, 0);
         // (lo que entra es pared: se rehace alrededor; y la franja del otro lado, que tenía orilla en lo que salió)
@@ -852,7 +855,7 @@ export function iceField(w: WaterGrid): { field: Int32Array; version: number; re
     if (logs) { e.sv = logs.staticSince!(-1).v; e.dv = logs.depthSince!(-1).v; }
     const mask = e.mask;
     shoreField(gw, gh, (j) => mask[j] === 1, e.field);
-    e.rect = null; e.version++; iceFieldStats.full++;
+    e.rect = null; e.last = null; e.version++; iceFieldStats.full++;
     return e;
   }
   for (const [a, b, c, d] of look) for (let y = Math.max(0, b); y <= Math.min(gh - 1, d); y++) for (let x = Math.max(0, a); x <= Math.min(gw - 1, c); x++) {
@@ -861,20 +864,23 @@ export function iceField(w: WaterGrid): { field: Int32Array; version: number; re
     if (e.mask[i] !== m) { e.mask[i] = m; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
   }
   if (x1 >= 0) rects.push([x0, y0, x1, y1]);
+  // (un corrimiento sin nada más que rehacer no pasa: lo que entra siempre se rehace)
   if (!rects.length) return e;
   const mask = e.mask;
   let ux0 = gw, uy0 = gh, ux1 = -1, uy1 = -1, whole = false;
+  const done: Array<[number, number, number, number]> = [];
   for (const [a, b2, c, d] of rects) {
     const rx0 = Math.max(0, a - K), ry0 = Math.max(0, b2 - K), rx1 = Math.min(gw - 1, c + K), ry1 = Math.min(gh - 1, d + K);
     const wx0 = Math.max(0, rx0 - K), wy0 = Math.max(0, ry0 - K), wx1 = Math.min(gw - 1, rx1 + K), wy1 = Math.min(gh - 1, ry1 + K);
     if ((wx1 - wx0 + 1) * (wy1 - wy0 + 1) >= N) { shoreField(gw, gh, (j) => mask[j] === 1, e.field); whole = true; break; }
     const ww = wx1 - wx0 + 1, wh = wy1 - wy0 + 1, sub = shoreField(ww, wh, (j) => mask[(wy0 + Math.floor(j / ww)) * gw + wx0 + (j % ww)] === 1);
     for (let y = ry0; y <= ry1; y++) for (let x = rx0; x <= rx1; x++) e.field[y * gw + x] = sub[(y - wy0) * ww + x - wx0]!;
+    done.push([rx0, ry0, rx1, ry1]);
     ux0 = Math.min(ux0, rx0); uy0 = Math.min(uy0, ry0); ux1 = Math.max(ux1, rx1); uy1 = Math.max(uy1, ry1);
   }
-  if (whole) { e.rect = null; iceFieldStats.full++; }
-  // (con un corrimiento, el campo entero se movió: quien lo guarda lo sube entero)
-  else { e.rect = shifted ? null : [ux0, uy0, ux1, uy1]; iceFieldStats.partial++; }
+  if (whole) { e.rect = null; e.last = null; iceFieldStats.full++; }
+  // (rect: con un corrimiento, null, el campo entero se movió; last dice cómo ponerse al día sin subirlo entero)
+  else { e.rect = shifted ? null : [ux0, uy0, ux1, uy1]; e.last = { shift: shifted, rects: done }; iceFieldStats.partial++; }
   e.version++;
   return e;
 }

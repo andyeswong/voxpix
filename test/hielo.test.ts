@@ -201,7 +201,20 @@ describe('hielo sobre el agua en reposo', () => {
     };
     const load = (x0: number, y0: number, x1: number, y1: number) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { w.sim.depth[y * gw + x] = world(x + ox, y + oy); w.sim.solid[y * gw + x] = 0; } ops.push({ v: ++sv, shift: null, box: [x0, y0, x1, y1] }); };
     load(0, 0, gw - 1, gh - 1);
-    iceField(w as unknown as WaterGrid);
+    // (un espejo como el de la GPU: con last, corre su copia y copia los recuadros rehechos; tiene que quedar igual al campo)
+    const first = iceField(w as unknown as WaterGrid);
+    const mirror = Int32Array.from(first.field);
+    let mv = first.version, incremental = 0;
+    const sync = (got: ReturnType<typeof iceField>) => {
+      if (got.version === mv) return;
+      if (got.version === mv + 1 && got.last) {
+        if (got.last.shift) shiftGrid(mirror, gw, gh, 1, got.last.shift[0], got.last.shift[1], 0);
+        for (const [x0, y0, x1, y1] of got.last.rects) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) mirror[y * gw + x] = got.field[y * gw + x]!;
+        incremental++;
+      } else mirror.set(got.field);
+      mv = got.version;
+      expect(mirror).toEqual(got.field);
+    };
     let fullAxis = 0;
     for (const [dx, dy] of [[4, 0], [0, 6], [-8, 0], [0, -3], [3, -5], [10, 10]] as const) {
       const f0 = iceFieldStats.full;
@@ -210,18 +223,21 @@ describe('hielo sobre el agua en reposo', () => {
       shiftGrid(w.sim.depth, gw, gh, 1, dx, dy, 0); shiftGrid(w.sim.solid, gw, gh, 1, dx, dy, 1);
       ops.push({ v: ++sv, shift: [dx, dy], box: null });
       const got = iceField(w as unknown as WaterGrid);
+      sync(got);
       const fresh = shoreField(gw, gh, (j) => !!w.sim.solid[j] || w.sim.depth[j]! < 0.04 || !w.basin[j]);
       for (let i = 0; i < N; i++) if (fresh[i]! < 4 * ICE_CELLS * ICE_CELLS) expect([dx, dy, i, got.field[i]]).toEqual([dx, dy, i, fresh[i]]);
       // (y se carga lo que entró)
       if (dx > 0) load(gw - dx, 0, gw - 1, gh - 1); if (dx < 0) load(0, 0, -dx - 1, gh - 1);
       if (dy > 0) load(0, gh - dy, gw - 1, gh - 1); if (dy < 0) load(0, 0, gw - 1, -dy - 1);
       const got2 = iceField(w as unknown as WaterGrid);
+      sync(got2);
       const fresh2 = shoreField(gw, gh, (j) => !!w.sim.solid[j] || w.sim.depth[j]! < 0.04 || !w.basin[j]);
       for (let i = 0; i < N; i++) if (fresh2[i]! < 4 * ICE_CELLS * ICE_CELLS) expect([dx, dy, 'cargado', i, got2.field[i]]).toEqual([dx, dy, 'cargado', i, fresh2[i]]);
       if (!dx || !dy) fullAxis += iceFieldStats.full - f0;
     }
     // (en un eje, nunca entero; en diagonal, lo cargado por dos lados se junta en una caja que puede ser casi toda la rejilla)
     expect(fullAxis).toBe(0);
+    expect(incremental).toBeGreaterThanOrEqual(10);
     world = () => 0;
   });
 

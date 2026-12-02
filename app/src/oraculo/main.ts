@@ -646,6 +646,7 @@ interface Result {
   fallShiftCtl?: number;   // (lo mismo sin lo que cae)
   fxReused?: number;       // con lo que cae: lecturas de la GPU en que no se volvió a proyectar ni a subir (GpuCompositor.fxReused)
   icePx?: number;          // con hielo: píxeles de color de la CPU que el hielo cambia
+  iceUp?: [number, number];   // con hielo: celdas del campo subidas a la GPU (acumulado, GpuCompositor.iceUploaded) y celdas de la rejilla
   aquaPx?: number;         // con algas: píxeles de planta de agua en la vista, y de ellos los que difieren
   aquaDiffer?: number;
   waterPx?: number;        // con agua en un mundo alto: píxeles con un tono del agua en la CPU
@@ -976,6 +977,8 @@ async function run(): Promise<void> {
       r.icePx = 0;
       for (let i = 0; i < VW * VH; i++) if (p1[i * 4] !== parts.view[i * 4] || p1[i * 4 + 1] !== parts.view[i * 4 + 1] || p1[i * 4 + 2] !== parts.view[i * 4 + 2]) r.icePx++;
       if (r.icePx < 100) r.pass = false;
+      const wg = rs.water as unknown as { gw: number; gh: number } | null;
+      r.iceUp = [gpu.iceUploaded, wg ? wg.gw * wg.gh : 0];
     }
     // (unas hojas que no se ven no prueban nada: cuántos puntos caen en la vista)
     if (o.weather?.fall) {

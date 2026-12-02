@@ -540,13 +540,16 @@ export class GpuCompositor {
         // El campo de distancias a la orilla (water.ts, iceField): se sube entero cuando cambia
         const F = iceField(wl as unknown as WaterGrid);
         if (!this.tIce || this.iceOf !== wl || this.iceVersion !== F.version || this.iceSize[0] !== wl.gw || this.iceSize[1] !== wl.gh) {
-          let full = this.iceOf !== wl || this.iceVersion !== F.version - 1 || !F.rect;
+          let full = this.iceOf !== wl || this.iceVersion !== F.version - 1 || !F.last;
           if (!this.tIce || this.iceSize[0] !== wl.gw || this.iceSize[1] !== wl.gh) { if (this.tIce) gl.deleteTexture(this.tIce); this.tIce = tex2D(gl, gl.R32F, wl.gw, wl.gh, gl.RED, gl.FLOAT, null); this.iceSize = [wl.gw, wl.gh]; full = true; }
           if (this.iceUp.length !== F.field.length) this.iceUp = new Float32Array(F.field.length);
-          // (de la vez anterior, solo cambió el recuadro rehecho: se sube ese)
-          const [x0, y0, x1, y1] = full ? [0, 0, wl.gw - 1, wl.gh - 1] : F.rect!;
-          for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) this.iceUp[y * wl.gw + x] = F.field[y * wl.gw + x]!;
-          subImage(gl, this.tIce, x0, y0, x1 - x0 + 1, y1 - y0 + 1, gl.RED, gl.FLOAT, this.iceUp, wl.gw, 1);
+          // (de la vez anterior: se corre la textura dentro de la GPU, si se corrió la ventana, y se suben los recuadros rehechos)
+          if (!full && F.last!.shift) this.tIce = this.shiftR32F(this.tIce, wl.gw, wl.gh, F.last!.shift[0], F.last!.shift[1]);
+          for (const [x0, y0, x1, y1] of full ? [[0, 0, wl.gw - 1, wl.gh - 1] as const] : F.last!.rects) {
+            for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) this.iceUp[y * wl.gw + x] = F.field[y * wl.gw + x]!;
+            subImage(gl, this.tIce, x0, y0, x1 - x0 + 1, y1 - y0 + 1, gl.RED, gl.FLOAT, this.iceUp, wl.gw, 1);
+            this.iceUploaded += (x1 - x0 + 1) * (y1 - y0 + 1);
+          }
           this.iceOf = wl; this.iceVersion = F.version;
         }
       }
@@ -1466,6 +1469,28 @@ export class GpuCompositor {
 
   // La textura del fondo del agua corrida dx, dy celdas (la celda (x, y) pasa a tener la de (x + dx, y + dy)) en una nueva:
   // lo que entra, pared seca (fondo 0, pared 1, sin cuenca), como la franja de la capa
+  // (para medir) celdas del campo del hielo subidas
+  iceUploaded = 0;
+  // La textura del campo del hielo corrida dx, dy celdas (como shiftWaterStatic; lo que entra, 0: se sube después)
+  private shiftR32F(src: WebGLTexture, W: number, H: number, dx: number, dy: number): WebGLTexture {
+    const gl = this.gl, dst = tex2D(gl, gl.R32F, W, H, gl.RED, gl.FLOAT, null);
+    const rd = gl.createFramebuffer()!, dr = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dr);
+    gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, dst, 0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
+    const x0 = Math.max(0, -dx), x1 = W - Math.max(0, dx), y0 = Math.max(0, -dy), y1 = H - Math.max(0, dy);
+    if (x0 < x1 && y0 < y1) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, rd);
+      gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, src, 0);
+      gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      gl.blitFramebuffer(x0 + dx, y0 + dy, x1 + dx, y1 + dy, x0, y0, x1, y1, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(rd); gl.deleteFramebuffer(dr);
+    gl.deleteTexture(src);
+    return dst;
+  }
   private shiftWaterStatic(src: WebGLTexture, W: number, H: number, dx: number, dy: number): WebGLTexture {
     const gl = this.gl, dst = tex2D(gl, gl.RGBA32F, W, H, gl.RGBA, gl.FLOAT, null);
     const rd = gl.createFramebuffer()!, dr = gl.createFramebuffer()!;
