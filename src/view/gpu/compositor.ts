@@ -23,11 +23,12 @@ import { fallSource, coverLook, coverInCut } from '../../world/precipitation';
 import { waveTile, waveAhead, WAVE_T, type WaveTile } from '../../world/waves';
 import { sunLook, type SunLook } from '../../world/sunlight';
 import { swayTable, swayCode, SWAY_FILL } from '../../world/sway';
+import { tintTable, shownCode, voxelAtKey } from '../../world/tint';
 import { climateTable, climateAhead, CLIMATE_W, type ClimateTable } from '../../world/climate';
 import type { RenderState, LightId } from '../../world/state';
 import type { WorldLight } from '../../world/build';
 import type { Rendered, VoxelSource, FxSource } from '../../core';
-import { FRAG_SHIFT, FRAG_CONTACT, FRAG_DROPS, FRAG_FX, VERT_FX, FRAG_ENTITY, FRAG_SCENE, FRAG_SHADE, FRAG_WATER, MAX_BAKED, MAX_CASTERS, MAX_LIGHTS, WAVE_ROW, VERT_CONTACT, VERT_DROPS, VERT_ENTITY, VERT_FULLSCREEN } from './shaders';
+import { FRAG_SHIFT, FRAG_CONTACT, FRAG_DROPS, FRAG_FX, VERT_FX, FRAG_ENTITY, FRAG_SCENE, FRAG_SHADE, FRAG_WATER, MAX_BAKED, MAX_CASTERS, MAX_LIGHTS, WAVE_ROW, TINT_ROW, TINT_ROWS, VERT_CONTACT, VERT_DROPS, VERT_ENTITY, VERT_FULLSCREEN } from './shaders';
 
 export type GpuOutput = 'frame' | 'color' | 'multiply' | 'add';
 // Un modelo para precalentar: en qué giros (por defecto los 8 rumbos) y si da sombra de verdad
@@ -90,6 +91,11 @@ export class GpuCompositor {
   // código elige su valor en backVals (0 = nada); si la paleta no tiene, b.face tal cual
   // Con rampas que se mecen (sway.ts), la textura es de 16 bits y lleva además su código (* 128)
   private faceUp: FaceUp | null = null;
+  // El tinte de la paleta: desde el primer cuadro que lo lleva, la cara de cada horneado lleva el código del color que se ve
+  // (fillFace con codes) y la capa del corte también; la tabla subida (tintTable) va en la del clima
+  private tintCodes = false;
+  private faceCodes = false;           // (si la cara subida del horneado de ahora los lleva)
+  private tintUp: Float32Array | null = null;
   private backVals: Float32Array<ArrayBuffer> = new Float32Array(16);
   private tHl: WebGLTexture | null = null;
   private hlMask: Uint8Array | null = null;
@@ -294,6 +300,7 @@ export class GpuCompositor {
     state = withEffectLights(state);
     const gl = this.gl;
     let up = performance.now();
+    if (o.tint && !this.tintCodes) { this.tintCodes = true; this.secLayer = null; }
     this.syncBaked(b);
     this.syncWeights(b, o);
     const sec = o.section || o.sectionLayer ? sectionFor(b, o) : null;
@@ -326,7 +333,13 @@ export class GpuCompositor {
     });
     // El clima: su tabla, en su textura (se crea la primera vez que hace falta)
     const clim = climateTable(b, o);
-    if (clim && !this.tClim) this.tClim = tex2D(gl, gl.RGBA32F, CLIMATE_W, WAVE_ROW + WAVE_T, gl.RGBA, gl.FLOAT, null);
+    const tint = o.tint ? tintTable(o.tint) : null;
+    if ((clim || tint) && !this.tClim) this.tClim = tex2D(gl, gl.RGBA32F, CLIMATE_W, TINT_ROW + TINT_ROWS, gl.RGBA, gl.FLOAT, null);
+    if (tint && tint !== this.tintUp) {
+      uploadTo(gl, gl.TEXTURE_2D, this.tClim!);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, TINT_ROW, 128, TINT_ROWS, gl.RGBA, gl.FLOAT, tint);
+      this.tintUp = tint;
+    }
     const waves: WaveTile | null = state.water ? waveTile(b, o.weather, clim) : null;
     if (waves && waves.data !== this.waveUp) {
       uploadTo(gl, gl.TEXTURE_2D, this.tClim!);
@@ -406,6 +419,7 @@ export class GpuCompositor {
     gl.uniform3f(s.u.uAmbient, o.ambient[0], o.ambient[1], o.ambient[2]);
     this.setSun(s, sun, clim);
     gl.uniform1i(s.u.uSway, sway ? 1 : 0);
+    gl.uniform1i(s.u.uTint, tint ? 1 : 0);
     // (lo que flota se mece con el rizado: la escena lee la misma baldosa que el agua)
     const ride = sway && !!waves && !!swayTable(b.source.palette)?.anyAfloat;
     gl.uniform1i(s.u.uWaves, ride ? 1 : 0);
@@ -440,7 +454,7 @@ export class GpuCompositor {
     upMs += this.parts.casters;
     // (la textura del clima va en la unidad de las subidas, la única que le queda a la escena: se enlaza lo último, sin más
     // subidas hasta pintar; cada subida enlaza la suya)
-    if (clim) bindTex(gl, UPLOAD_UNIT, gl.TEXTURE_2D, this.tClim, s.u.uClimTab);
+    if (clim || tint) bindTex(gl, UPLOAD_UNIT, gl.TEXTURE_2D, this.tClim, s.u.uClimTab);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     // 2) el agua
@@ -654,11 +668,11 @@ export class GpuCompositor {
     return { run: (deadline: number) => {
       if (this.baked === b || this.bakedCache.has(b)) return true;
       if (!e) {
-        const backVals = backlitCodes(b), faceUp = makeFaceUp(b, backVals);
+        const codes = this.tintCodes, backVals = backlitCodes(b), faceUp = makeFaceUp(b, backVals, codes);
         e = { serial, tColor: tex2D(gl, gl.RGBA8, W, H, gl.RGBA, gl.UNSIGNED_BYTE, null), tDepth: tex2D(gl, gl.R32F, W, H, gl.RED, gl.FLOAT, null),
           tFace: tex2D(gl, faceFormat(gl, faceUp).internal, W, H, gl.RED_INTEGER, faceFormat(gl, faceUp).type, null), tWorldY: tex2D(gl, gl.R32F, W, H, gl.RED, gl.FLOAT, null),
           worldY: new Float32Array(W * H), faceUp, backVals, tWeights: null, weightZones: [], weightW: 0, weightH: 0,
-          tSky: b.sky ? tex2D(gl, gl.R8UI, W, H, gl.RED_INTEGER, gl.UNSIGNED_BYTE, null) : null };
+          tSky: b.sky ? tex2D(gl, gl.R8UI, W, H, gl.RED_INTEGER, gl.UNSIGNED_BYTE, null) : null, codes };
         if (performance.now() >= deadline) return false;
       }
       const g = e;
@@ -666,7 +680,7 @@ export class GpuCompositor {
         const y0 = row, y1 = Math.min(H - 1, row + BAND - 1), h = y1 - y0 + 1;
         subImage(gl, g.tColor, 0, y0, W, h, gl.RGBA, gl.UNSIGNED_BYTE, b.rgba, W, 4);
         subImage(gl, g.tDepth, 0, y0, W, h, gl.RED, gl.FLOAT, b.depth, W, 1);
-        if (g.faceUp) fillFace(b, g.faceUp, g.backVals, 0, y0, W - 1, y1);
+        if (g.faceUp) fillFace(b, g.faceUp, g.backVals, 0, y0, W - 1, y1, g.codes);
         subImage(gl, g.tFace, 0, y0, W, h, gl.RED_INTEGER, faceFormat(gl, g.faceUp).type, g.faceUp ?? b.face, W, 1);
         fillWorldY(b, g.worldY, 0, y0, W - 1, y1);
         subImage(gl, g.tWorldY, 0, y0, W, h, gl.RED, gl.FLOAT, g.worldY, W, 1);
@@ -681,11 +695,25 @@ export class GpuCompositor {
   }
 
   private syncBaked(b: Baked): void {
+    this.syncBakedInner(b);
+    // (con el tinte encendido después de subirla, la cara se rehace entera con los códigos, ya al día)
+    if (this.tintCodes && !this.faceCodes) this.rebuildFace(b);
+  }
+  private rebuildFace(b: Baked): void {
+    const gl = this.gl;
+    this.faceUp = makeFaceUp(b, this.backVals, true);
+    fillFace(b, this.faceUp!, this.backVals, 0, 0, b.width - 1, b.height - 1, true);
+    if (this.tFace) gl.deleteTexture(this.tFace);
+    this.tFace = tex2D(gl, faceFormat(gl, this.faceUp).internal, b.width, b.height, gl.RED_INTEGER, faceFormat(gl, this.faceUp).type, this.faceUp);
+    this.faceCodes = true;
+    this.dropFaceSpare();
+  }
+  private syncBakedInner(b: Baked): void {
     const gl = this.gl;
     const pub = b.published;
     if (this.baked !== b || !this.tColor) {
       // El que estaba se guarda (con sus pesos); si el nuevo ya se subió antes, se recupera y se pone al día abajo
-      if (this.baked && this.tColor) this.bakedCache.set(this.baked, { serial: this.bakedSerial, tColor: this.tColor, tDepth: this.tDepth!, tFace: this.tFace!, tWorldY: this.tWorldY!, worldY: this.worldY, faceUp: this.faceUp, backVals: this.backVals, tWeights: this.tWeights, weightZones: this.weightZones, weightW: this.weightW, weightH: this.weightH, tSky: this.tSky });
+      if (this.baked && this.tColor) this.bakedCache.set(this.baked, { serial: this.bakedSerial, tColor: this.tColor, tDepth: this.tDepth!, tFace: this.tFace!, tWorldY: this.tWorldY!, worldY: this.worldY, faceUp: this.faceUp, backVals: this.backVals, tWeights: this.tWeights, weightZones: this.weightZones, weightW: this.weightW, weightH: this.weightH, tSky: this.tSky, codes: this.faceCodes });
       this.baked = b;
       const hit = this.bakedCache.get(b);
       this.bakedCache.delete(b);
@@ -694,13 +722,14 @@ export class GpuCompositor {
         for (const t of [e.tColor, e.tDepth, e.tFace, e.tWorldY, e.tWeights, e.tSky]) if (t) gl.deleteTexture(t);
         this.bakedCache.delete(old);
       }
-      if (hit) ({ serial: this.bakedSerial, tColor: this.tColor, tDepth: this.tDepth, tFace: this.tFace, tWorldY: this.tWorldY, worldY: this.worldY, faceUp: this.faceUp, backVals: this.backVals, tWeights: this.tWeights, weightZones: this.weightZones, weightW: this.weightW, weightH: this.weightH, tSky: this.tSky } = hit);
+      if (hit) ({ serial: this.bakedSerial, tColor: this.tColor, tDepth: this.tDepth, tFace: this.tFace, tWorldY: this.tWorldY, worldY: this.worldY, faceUp: this.faceUp, backVals: this.backVals, tWeights: this.tWeights, weightZones: this.weightZones, weightW: this.weightW, weightH: this.weightH, tSky: this.tSky, codes: this.faceCodes } = hit);
       else {
         this.tColor = tex2D(gl, gl.RGBA8, b.width, b.height, gl.RGBA, gl.UNSIGNED_BYTE, b.rgba);
         this.tDepth = tex2D(gl, gl.R32F, b.width, b.height, gl.RED, gl.FLOAT, b.depth);
         this.backVals = backlitCodes(b);
-        this.faceUp = makeFaceUp(b, this.backVals);
-        if (this.faceUp) fillFace(b, this.faceUp, this.backVals, 0, 0, b.width - 1, b.height - 1);
+        this.faceCodes = this.tintCodes;
+        this.faceUp = makeFaceUp(b, this.backVals, this.faceCodes);
+        if (this.faceUp) fillFace(b, this.faceUp, this.backVals, 0, 0, b.width - 1, b.height - 1, this.faceCodes);
         this.tFace = tex2D(gl, faceFormat(gl, this.faceUp).internal, b.width, b.height, gl.RED_INTEGER, faceFormat(gl, this.faceUp).type, this.faceUp ?? b.face);
         this.worldY = new Float32Array(b.width * b.height);
         fillWorldY(b, this.worldY, 0, 0, b.width - 1, b.height - 1);
@@ -731,7 +760,7 @@ export class GpuCompositor {
       // Se quedó atrás: todo de nuevo
       subImage(gl, tColor, 0, 0, b.width, b.height, gl.RGBA, gl.UNSIGNED_BYTE, b.rgba, b.width, 4);
       subImage(gl, this.tDepth!, 0, 0, b.width, b.height, gl.RED, gl.FLOAT, b.depth, b.width, 1);
-      if (this.faceUp) fillFace(b, this.faceUp, this.backVals, 0, 0, b.width - 1, b.height - 1);
+      if (this.faceUp) fillFace(b, this.faceUp, this.backVals, 0, 0, b.width - 1, b.height - 1, this.faceCodes);
       subImage(gl, this.tFace!, 0, 0, b.width, b.height, gl.RED_INTEGER, faceFormat(gl, this.faceUp).type, this.faceUp ?? b.face, b.width, 1);
       fillWorldY(b, this.worldY, 0, 0, b.width - 1, b.height - 1);
       subImage(gl, this.tWorldY!, 0, 0, b.width, b.height, gl.RED, gl.FLOAT, this.worldY, b.width, 1);
@@ -803,6 +832,9 @@ export class GpuCompositor {
     // con un 128 más en la máscara, y a las del velo, la de delante. En los demás, las del velo quedan a cero
     const G = sec.ghost ?? null, ggeo = G ? new Float32Array(n * h * 4) : null, gcolor = G ? new Uint8Array(n * h * 4) : null;
     const faceCode = (f: number, back: number) => (f >= 0 && back > 0 ? f + 8 * vals.indexOf(Math.fround(back), 1) : f);
+    // (con el tinte, + 128 * (el código del color que se ve + 1), como fillFace con codes)
+    const src = this.secOf!.source, pal = src.palette, codes = this.tintCodes;
+    const tintBits = (f: number, k: number, rgba: Uint8ClampedArray, q: number) => (codes && f >= 0 ? 128 * (shownCode(pal, voxelAtKey(src, k), rgba[q * 4]!, rgba[q * 4 + 1]!, rgba[q * 4 + 2]!) + 1) : 0);
     for (let j = j0; j <= j1; j++) {
       const row = (j - j0) * n;
       for (let k = 0; k < n; k++) {
@@ -812,7 +844,7 @@ export class GpuCompositor {
           color[o] = G.rgba[q * 4]!; color[o + 1] = G.rgba[q * 4 + 1]!; color[o + 2] = G.rgba[q * 4 + 2]!; color[o + 3] = G.rgba[q * 4 + 3]!;
           geo[o] = G.depth[q]!;
           geo[o + 1] = G.wy[q]!;
-          geo[o + 2] = faceCode(G.face[q]!, G.back[q]!);
+          geo[o + 2] = faceCode(G.face[q]!, G.back[q]!) + tintBits(G.face[q]!, G.pick[q]!, G.rgba, q);
           geo[o + 3] = m + 128 + 16 * (G.sky ? G.sky[q]! : 0);
           gcolor![o] = sec.rgba[q * 4]!; gcolor![o + 1] = sec.rgba[q * 4 + 1]!; gcolor![o + 2] = sec.rgba[q * 4 + 2]!; gcolor![o + 3] = sec.rgba[q * 4 + 3]!;
           ggeo![o] = sec.depth[q]!;
@@ -825,7 +857,7 @@ export class GpuCompositor {
         const f = sec.face[q]!, back = f >= 0 ? sec.back[q]! : 0;
         geo[o] = sec.depth[q]!;
         geo[o + 1] = sec.wy[q]!;
-        geo[o + 2] = back > 0 ? f + 8 * vals.indexOf(Math.fround(back), 1) : f;
+        geo[o + 2] = (back > 0 ? f + 8 * vals.indexOf(Math.fround(back), 1) : f) + tintBits(f, sec.pick[q]!, sec.rgba, q);
         geo[o + 3] = m + 16 * (sec.sky ? sec.sky[q]! : 0) + (sw ? 256 * swayCode(sw, this.secOf!.source, sec.pick[q]!) : 0);
       }
       if (!win) continue;
@@ -872,7 +904,7 @@ export class GpuCompositor {
     const gl = this.gl, w = r.x1 - r.x0 + 1, h = r.y1 - r.y0 + 1;
     subImage(gl, this.tColor!, r.x0, r.y0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, b.rgba, b.width, 4);
     subImage(gl, this.tDepth!, r.x0, r.y0, w, h, gl.RED, gl.FLOAT, b.depth, b.width, 1);
-    if (this.faceUp) fillFace(b, this.faceUp, this.backVals, r.x0, r.y0, r.x1, r.y1);
+    if (this.faceUp) fillFace(b, this.faceUp, this.backVals, r.x0, r.y0, r.x1, r.y1, this.faceCodes);
     subImage(gl, this.tFace!, r.x0, r.y0, w, h, gl.RED_INTEGER, faceFormat(gl, this.faceUp).type, this.faceUp ?? b.face, b.width, 1);
     fillWorldY(b, this.worldY, r.x0, r.y0, r.x1, r.y1);
     subImage(gl, this.tWorldY!, r.x0, r.y0, w, h, gl.RED, gl.FLOAT, this.worldY, b.width, 1);
@@ -1549,22 +1581,30 @@ function backlitCodes(b: Baked): Float32Array<ArrayBuffer> {
 interface BakedGpu {
   serial: number; tColor: WebGLTexture; tDepth: WebGLTexture; tFace: WebGLTexture; tWorldY: WebGLTexture;
   worldY: Float32Array<ArrayBuffer>; faceUp: FaceUp | null; backVals: Float32Array<ArrayBuffer>; tWeights: WebGLTexture | null; weightZones: Array<BakedLight | null>; weightW: number; weightH: number; tSky: WebGLTexture | null;
+  codes: boolean;                   // la cara lleva el código del color que se ve (el tinte)
 }
 
 // La cara con el código de su luz por detrás (+8 * código)
 // (Int8Array, o Int16Array si alguna rampa se mece, o Int32Array si alguna no toma nieve o flota: entonces, además, + 128 * su código)
+// (con codes, el tinte de la paleta: Int32Array, y además + 2^20 * (el código del color que se ve + 1; tint.ts, shownCode))
 const voxelOf = (s: Baked['source'], k: number): number => { const r = Math.floor(k / KEY_SPAN); return s.get(Math.floor(r / KEY_SPAN) - KEY_OFF, (r % KEY_SPAN) - KEY_OFF, (k % KEY_SPAN) - KEY_OFF); };
 type FaceUp = Int8Array<ArrayBuffer> | Int16Array<ArrayBuffer> | Int32Array<ArrayBuffer>;
-const makeFaceUp = (b: Baked, vals: Float32Array): FaceUp | null =>
-  swayTable(b.source.palette)?.anyBare || swayTable(b.source.palette)?.anyAfloat ? new Int32Array(b.width * b.height) : swayTable(b.source.palette) ? new Int16Array(b.width * b.height) : vals.some((v) => v > 0) ? new Int8Array(b.width * b.height) : null;
+const makeFaceUp = (b: Baked, vals: Float32Array, codes = false): FaceUp | null =>
+  codes ? new Int32Array(b.width * b.height) : swayTable(b.source.palette)?.anyBare || swayTable(b.source.palette)?.anyAfloat ? new Int32Array(b.width * b.height) : swayTable(b.source.palette) ? new Int16Array(b.width * b.height) : vals.some((v) => v > 0) ? new Int8Array(b.width * b.height) : null;
 function faceFormat(gl: WebGL2RenderingContext, f: FaceUp | null): { internal: number; type: number } {
   return f instanceof Int32Array ? { internal: gl.R32I, type: gl.INT } : f instanceof Int16Array ? { internal: gl.R16I, type: gl.SHORT } : { internal: gl.R8I, type: gl.BYTE };
 }
-function fillFace(b: Baked, out: FaceUp, vals: Float32Array, x0: number, y0: number, x1: number, y1: number): void {
-  const mt = materialsOf(b.source.palette), sw = !(out instanceof Int8Array) ? swayTable(b.source.palette) : null;
+function fillFace(b: Baked, out: FaceUp, vals: Float32Array, x0: number, y0: number, x1: number, y1: number, codes = false): void {
+  const mt = materialsOf(b.source.palette), sw = !(out instanceof Int8Array) ? swayTable(b.source.palette) : null, pal = b.source.palette;
   for (let sy = y0; sy <= y1; sy++) for (let sx = x0; sx <= x1; sx++) {
     const i = sy * b.width + sx, f = b.face[i]!;
     if (f < 0) { out[i] = f; continue; }
+    if (codes) {
+      const k = b.pick[i]!, v = voxelAtKey(b.source, k), back = mt ? mt.backlit[v]! : 0;
+      const base = (back > 0 ? f + 8 * vals.indexOf(back, 1) : f) + (sw && (sw.amount[v]! > 0 || sw.aquatic[v] || sw.bare[v]) ? 128 * swayCode(sw, b.source, k) : 0);
+      out[i] = base + 1048576 * (shownCode(pal, v, b.rgba[i * 4]!, b.rgba[i * 4 + 1]!, b.rgba[i * 4 + 2]!) + 1);
+      continue;
+    }
     if (sw) {
       // (el vóxel se lee una vez: la mayoría ni se mece ni recibe luz por detrás)
       const k = b.pick[i]!, v = Number.isNaN(k) ? 0 : voxelOf(b.source, k), back = mt ? mt.backlit[v]! : 0;

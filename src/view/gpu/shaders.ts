@@ -44,6 +44,9 @@ float spot(int i, vec3 v) { return spotOf(i, v, lightSpot(i).xyz); }`;
 // La tabla del clima (src/world/climate.ts) y, debajo, la baldosa del agua (waves.ts), en su textura: la de las luces se sube en
 // cada cuadro, y con ellas dentro la GPU copiaba entera una textura grande cada vez
 export const WAVE_ROW = 64;                  // (climate.ts: CLIMATE_H)
+// Y debajo de la baldosa del agua, la tabla del tinte de la paleta (tint.ts, tintTable): un texel por código, 128 por fila
+export const TINT_ROW = 128;                 // WAVE_ROW + WAVE_T
+export const TINT_ROWS = 8;                  // TINT_CODES / 128
 const CLIMATE = `uniform sampler2D uClimTab;
 uniform ivec4 uClim;                   // la primera casilla (x, y) y cuántas
 uniform vec2 uClimK;
@@ -228,6 +231,11 @@ ${LIGHT_FNS}
 
 // EL VAIVÉN (src/world/sway.ts, swaySources): de qué píxel de la imagen sale lo quieto de cada píxel de la vista
 uniform bool uSway;
+// EL TINTE DE LA PALETA (src/world/tint.ts): el código del color que se ve, + 1, va en uFace a partir del bit 20 (en la
+// capa del corte, en su cara, a partir del bit 7); la tabla, en la del clima desde la fila TINT_ROW
+uniform bool uTint;
+// El código del vaivén de un valor de uFace (los bits 7..19; encima va el del tinte)
+int swayBits(int fr) { return fr < 0 ? 0 : (fr >> 7) & 8191; }
 // Lo que dejan la lluvia y la nieve (src/world/precipitation.ts): nieve en dieciseisavos, y lo que quita lo mojado arriba y a
 // los lados; z: 1 si también dentro del corte
 uniform bool uCover;
@@ -258,7 +266,7 @@ void swayAt(ivec2 p, out int code, out int shift, out int cls, out float depth) 
   int m = secMask(p);
   float wy = 0.0;
   if (m > 0) { vec4 g = secGeo(p); depth = g.r; wy = g.g; code = secGhost(p) ? 0 : secSway(p); }
-  else { depth = texelFetch(uDepth, p, 0).r; int fr = texelFetch(uFace, p, 0).r; code = fr < 0 ? 0 : fr >> 7; }
+  else { depth = texelFetch(uDepth, p, 0).r; int fr = texelFetch(uFace, p, 0).r; code = swayBits(fr); }
   cls = m == 1 ? 1 : 0;
   if (isinf(depth)) { depth = 1e30; return; }
   if ((code & 127) == 0) return;
@@ -314,6 +322,14 @@ void main() {
   vec4 c = sm > 0 ? texelFetch(uSecColor, secTexel(s), 0) : texelFetch(uColor, s, 0);
   float depth = sm > 0 ? sg.r : texelFetch(uDepth, s, 0).r;
   vec3 col = c.a == 0.0 ? uBg : c.rgb;
+  if (uTint && c.a > 0.0 && !isinf(depth)) {
+    int tc = sm > 0 ? int(sg.b) >> 7 : texelFetch(uFace, s, 0).r >> 20;
+    if (tc > 0) {
+      tc -= 1;
+      vec4 tt = texelFetch(uClimTab, ivec2(tc & 127, ${TINT_ROW} + (tc >> 7)), 0);
+      if (tt.a > 0.0) { vec3 cb = floor(col * 255.0 + 0.5); col = floor((cb * 256.0 + (tt.rgb - cb) * tt.a + 128.0) / 256.0) / 255.0; }
+    }
+  }
   if (uCover && !isinf(depth) && !(sm == 1 && uCoverP.w < 0.5)) {
     int fc = sm > 0 ? int(sg.b) : texelFetch(uFace, s, 0).r;
     int sk = sm > 0 ? secSky(s) : int(texelFetch(uSky, s, 0).r), ff = fc & 7;
@@ -321,7 +337,7 @@ void main() {
       vec3 cb = floor(col * 255.0 + 0.5);
       float wet = (ff == 4 ? uCoverP.y : uCoverP.z) * (float(sk) / 5.0);
       if (wet > 0.0) cb = floor(cb * (1.0 - floor(wet * 256.0 + 0.5) / 256.0) + 0.5);
-      int bc = sm > 0 ? secSway(s) : fc >> 7;                 // (256: de una rampa que no toma nieve)
+      int bc = sm > 0 ? secSway(s) : swayBits(fc);                 // (256: de una rampa que no toma nieve)
       if (ff == 4 && uCoverP.x > 0.0 && (bc & 256) == 0 && !(uCoverGap > 0.0 && coverLine(s, depth))) {
         int bx = (s.x + int(uClimK.x)) & 3, by = (uCoverRow - s.y) & 3;
         if (SBAYER[by * 4 + bx] < int(uCoverP.x) - (5 - sk) * 4) cb = floor(cb + (vec3(${SNOW_COLOR.map((v) => v.toFixed(1)).join(', ')}) - cb) * ${SNOW_MIX} + 0.5);
@@ -331,7 +347,7 @@ void main() {
   }
   float cov = c.a == 0.0 ? 0.0 : 1.0;     // si hay algo pintado (con fondo transparente, el alfa del cuadro)
   float aqua = 0.0, sunS = 0.0;
-  if (uAquatic) { int cd = sm > 0 ? (secGhost(s) ? 0 : secSway(s)) : texelFetch(uFace, s, 0).r >> 7; if ((cd & 128) != 0) aqua = 1.0; }
+  if (uAquatic) { int cd = sm > 0 ? (secGhost(s) ? 0 : secSway(s)) : swayBits(texelFetch(uFace, s, 0).r); if ((cd & 128) != 0) aqua = 1.0; }
   vec3 total = uAmbient;
   if (uUseSky) {
     ivec2 ssz = textureSize(uSky, 0);

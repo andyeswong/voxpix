@@ -21,6 +21,7 @@ import type { World } from '../../../src/world/build';
 import { Weather, type WeatherLevels } from '../../../src/world/weather';
 import { climateTable, type WeatherFrame } from '../../../src/world/climate';
 import { swaySources, aquaticMask } from '../../../src/world/sway';
+import { tintCode } from '../../../src/world/tint';
 import { WaterLayer } from '../../../src/world/water';
 import { generateMap, applyMap, mapWater } from '../../../src/world/mapgen';
 import { BlockSet, BlockGrid } from '../../../src/world/blocks';
@@ -103,6 +104,9 @@ interface Scenario {
   algas?: boolean;        // con veg y clima: plantas en el agua del lago (MaterialProps.aquatic)
   flota?: boolean;        // con algas: hojas sueltas en la superficie del lago que se mecen con el rizado (MaterialProps.afloat)
   clima?: { levels: Partial<WeatherLevels>; frame?: Partial<WeatherFrame>; snow?: number; wet?: number };   // (snow, wet: lo ya acumulado)
+  // El tinte de la paleta (Frame2DOptions.tint): cada tono de las rampas (las que casan con only; si no, todas) a un color
+  // fijo sacado de su código, con esa mezcla. pre: la GPU dibuja antes un cuadro sin tinte (enciende los códigos después)
+  tinte?: { mix: number; only?: RegExp; pre?: boolean };
   veg?: boolean;          // con vegetación (vegetate): follaje con luz horneada y dinámica, y sumergido en el lago
   glass?: boolean;        // con mamparas de vidrio (glaze) alrededor de la salida
   highlight?: (w: World) => [number, number, number, number, number, number];   // resaltar esa caja del mundo
@@ -548,6 +552,19 @@ SCENARIOS.push({ name: 'nieve cuajando a 0,6, la ventana corrida y vuelta', them
 // cielo del mundo (ahí los vecinos del contorno son los de la capa)
 for (const q of [0, 1] as Quarter[]) SCENARIOS.push({ name: `nieve cuajando con contorno, giro ${q}`, theme: 'medieval', veg: true, cave: true, line: '#0b0c10', pos: [196, 172], quarter: q, ticks: 64, clima: { levels: { wind: [0.6, 0.2] }, frame: { cover: true }, snow: 0.6 } });
 SCENARIOS.push({ name: 'nieve cuajando con contorno y corte', theme: 'medieval', veg: true, cave: true, line: '#0b0c10', pos: [196, 172], ticks: 64, clima: { levels: { wind: [0.6, 0.2] }, frame: { cover: true }, snow: 0.6 }, section: { width: 64, z: 1, worldSky: true } });
+// El tinte de la paleta (Frame2DOptions.tint): cada tono a un color fijo. Con el viento (lo que se mece lleva su código), la
+// nieve encima, el corte y el velo (la capa lleva el código del color que se ve), subido por partes, la ventana corrida, sin
+// luces, un tema sin rampas que se mecen, y encendido después de un cuadro sin él (la cara se rehace con los códigos)
+for (const q of [0, 1, 2, 3] as Quarter[]) SCENARIOS.push({ name: `tinte de la paleta con viento, giro ${q}`, theme: 'medieval', veg: true, pos: [172, 170], quarter: q, ticks: 60, clima: wind, tinte: { mix: 0.7 } });
+SCENARIOS.push({ name: 'tinte de la paleta en la hierba y las hojas, por tono', theme: 'medieval', veg: true, pos: [196, 172], ticks: 60, clima: wind, tinte: { mix: 1, only: /hierba|hojas|flor|arbusto/ } });
+SCENARIOS.push({ name: 'tinte de la paleta encendido tras un cuadro sin él', theme: 'medieval', veg: true, pos: [196, 172], ticks: 60, clima: wind, tinte: { mix: 0.6, pre: true } });
+SCENARIOS.push({ name: 'tinte de la paleta con nieve', theme: 'medieval', veg: true, cave: true, pos: [196, 172], ticks: 64, clima: { levels: { wind: [0.6, 0.2] }, frame: { cover: true }, snow: 0.6, wet: 0.3 }, tinte: { mix: 0.8 } });
+SCENARIOS.push({ name: 'tinte de la paleta con corte, encendido después', theme: 'medieval', veg: true, pos: [224, 172], ticks: 60, clima: wind, section: { width: 64, painter: true, z: 3, torch: true }, tinte: { mix: 0.9, pre: true } });
+SCENARIOS.push({ name: 'tinte de la paleta con velo', theme: 'medieval', veg: true, pos: [224, 172], ticks: 60, clima: wind, section: { width: 64, z: 1, ghost: { alpha: 0.35, dz: 4 } }, tinte: { mix: 0.75 } });
+SCENARIOS.push({ name: 'tinte de la paleta, subido por partes', theme: 'medieval', veg: true, pos: [204, 168], ticks: 45, prepared: true, clima: wind, tinte: { mix: 0.5 } });
+SCENARIOS.push({ name: 'tinte de la paleta, la ventana corrida y vuelta', theme: 'medieval', veg: true, pos: [172, 170], ticks: 60, shift: 'vuelta', clima: wind, tinte: { mix: 0.65 } });
+SCENARIOS.push({ name: 'tinte de la paleta, sin luces', theme: 'medieval', veg: true, pos: [204, 168], ticks: 45, lights: false, tinte: { mix: 0.7 } });
+SCENARIOS.push({ name: 'tinte de la paleta en oficina, sin clima', theme: 'oficina', ticks: 60, tinte: { mix: 0.55 } });
 SCENARIOS.push({ name: 'nieve con niebla sin luces', theme: 'medieval', cave: true, ticks: 64, lights: false, fog: true, clima: { levels: { snow: 1 }, frame: { fall: {}, cover: true }, snow: 0.7 } });
 SCENARIOS.push({ name: 'lluvia con fondo transparente', theme: 'medieval', cave: true, clearBg: true, ticks: 64, clima: { levels: { rain: 1, wind: [1, 0] }, frame: { fall: { max: 1000 }, cover: true }, wet: 1 } });
 SCENARIOS.push({ name: 'lluvia con la ventana corrida y vuelta', theme: 'medieval', veg: true, cave: true, pos: [172, 170], ticks: 60, shift: 'vuelta', clima: { levels: { rain: 1, wind: [1, 0] }, frame: { fall: {}, cover: true }, wet: 1, snow: 0.4 } });
@@ -599,6 +616,7 @@ interface Result {
   swayPx?: number;         // con clima: píxeles de la vista que salen de otra columna, y de ellos los que difieren
   swayDiffer?: number;
   climaPx?: number;        // con clima: píxeles de la CPU que el clima cambia
+  tintPx?: number;         // con tinte: píxeles de color de la CPU que el tinte cambia
   aquaPx?: number;         // con algas: píxeles de planta de agua en la vista, y de ellos los que difieren
   aquaDiffer?: number;
   waterPx?: number;        // con agua en un mundo alto: píxeles con un tono del agua en la CPU
@@ -773,6 +791,12 @@ async function run(): Promise<void> {
     const meteo = new Weather({ seed: 11, levels: sc.clima?.levels ?? {} });
     meteo.importState({ ...meteo.exportState(), snow: sc.clima?.snow ?? 0, wet: sc.clima?.wet ?? 0 });
     if (sc.clima && !noClima) o = { ...o, weather: { weather: meteo, tick: sc.ticks, camera: view.camera, ...sc.clima.frame } };
+    if (sc.tinte) {
+      const colors = new Map<number, [number, number, number]>();
+      b.source.palette.ramps.forEach((rp, ramp) => { if (!sc.tinte!.only || sc.tinte!.only.test(rp.name)) rp.colors.forEach((_, t) => { const c = tintCode(ramp, t); colors.set(c, [(c * 37 + 11) & 255, (c * 91 + 40) & 255, (c * 53 + 90) & 255]); }); });
+      if (sc.tinte.pre) gpu.read(view.frame(), b, o, 'color');
+      o = { ...o, tint: { colors, mix: sc.tinte.mix } };
+    }
     if (sc.prepared && !prep) prep = gpu.prepareJob(b);
     if (prep) { let n = 0; while (!prep.run(-Infinity)) if (++n > 100000) throw new Error('la subida por partes no acaba'); }
     if (sc.warm) gpu.prewarm(b, o, sc.warm(state));
@@ -916,6 +940,13 @@ async function run(): Promise<void> {
       if (!r.pass && (r.climaPx ?? 100) >= 100 && r.share <= TOL_SHARE && !r.colorOff && !r.alphaOff && r.mulOff2 <= r0.mulOff2 + room && r.addOff2 <= r0.addOff2 + room) r.pass = true;
     }
     if (glErrors.length) { r.glErrors = glErrors; r.pass = false; }
+    // (un tinte que no cambia nada no prueba nada: los píxeles de color que cambia en la CPU)
+    if (o.tint) {
+      const p1 = frame2DParts(rs, b, { ...o, tint: null }).view;
+      r.tintPx = 0;
+      for (let i = 0; i < VW * VH; i++) if (p1[i * 4] !== parts.view[i * 4] || p1[i * 4 + 1] !== parts.view[i * 4 + 1] || p1[i * 4 + 2] !== parts.view[i * 4 + 2]) r.tintPx++;
+      if (r.tintPx < 100) r.pass = false;
+    }
     if (sc.shift) r.gpuShifts = (window as unknown as { __gpuShifts: () => number }).__gpuShifts();
     if (before) {
       const same = (u: ArrayLike<number>, v: ArrayLike<number>) => { for (let i = 0; i < u.length; i++) if (u[i] !== v[i]) return false; return true; };

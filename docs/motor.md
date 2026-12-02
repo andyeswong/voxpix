@@ -2099,6 +2099,34 @@ por el cielo de sus pies), por la fuerza `sun` del clima y con las sombras de la
 No proyecta sombras de los vóxeles: lo tapado lo dice el cielo horneado. Se suma a `ambient` (plano, sin trama: la trama
 es de las luces), así que con sol conviene un ambiente más bajo. `daySun` (`lighting/daycycle.ts`) da dirección, fuerza y color de una hora.
 
+### El tinte de la paleta
+
+Para lo que cambia despacio con el tiempo (la hierba que se seca, las copas que se ponen rojas o florecen): cada color de la
+paleta que se ve en pantalla, llevado hacia otro, al componer y sin rehornear (`src/world/tint.ts`).
+
+```ts
+const colors = new Map([...rampTint(HIERBA, [[110, 96, 40], [150, 130, 60], null, [196, 170, 90]]), [tintCode(HOJAS, 4), [240, 170, 200]]]);
+frame2D(state, baked, { ...o, tint: { colors, mix: 0.6 } });        // mix 0..1; null o sin tint: lo de siempre
+```
+
+- La clave es el código del color que se ve: `rampa * 16 + tono` (`tintCode`). Es el tono ya sombreado por el horneado: una
+  cara al sol enseña un tono más claro de su rampa y una en sombra uno más oscuro, y cada uno puede ir a un color distinto
+  (los claros de una copa a rosa y los oscuros a verde, p. ej.). `rampTint(rampa, colores)` da las entradas de una rampa, tono
+  a tono (`null` deja ese tono como está).
+- Cuesta poco cambiarlo en cada cuadro: un objeto nuevo es una tabla nueva de 1024 entradas (16 KB a la GPU). El mismo objeto
+  no se vuelve a subir.
+- Va sobre el color antes de la luz, la nieve y lo mojado: lo teñido se alumbra y se nieva como lo demás. También lo que se
+  mece y lo de la capa del corte (cada píxel con su vóxel).
+- La mezcla va en 1/256 y la cuenta en enteros, la misma en la CPU y en la GPU:
+  `c' = floor((c * 256 + (destino - c) * k + 128) / 256)`, con `k = round(mix * 256)`.
+- No se tiñen las entidades, el agua, la superficie de delante del velo del corte (`ghost`) ni lo que no es un color de la
+  rampa de su vóxel: el fondo, el contorno exterior y un contorno de color fijo (`outlineColor`). Si dos tonos de una rampa
+  tienen el mismo color, cuenta el más bajo.
+- En la GPU, desde el primer cuadro con `tint`, la cara de cada píxel sube en 32 bits con el código encima (bits 20 en
+  adelante); la tabla va en la textura del clima, debajo de la baldosa del agua. Encenderlo rehace una vez la cara del
+  horneado que se enseña y la capa del corte; apagarlo (`tint: null`) no vuelve atrás.
+- En la CPU se busca el vóxel de cada píxel de la vista en cada cuadro: es la referencia (pruebas y oráculo), no la ruta rápida.
+
 ### Detalles del clima
 
 - `weather.rate: { tables: 12, fall: 30 }`: veces por segundo que cambian las tablas (vaivén, olas, nubes) y lo que cae. Menos,

@@ -13,6 +13,7 @@ import { fallSource, coverLook, applyCover, coverInCut, coverLine, type CoverLoo
 import { waveTile } from './waves';
 import { sunLook, sunAmount, sunQ, type SunLook, type SunField } from './sunlight';
 import { swaySources, swayTable, aquaticMask, bareOf, SWAY_FILL } from './sway';
+import { tintTable, shownCode, voxelAtKey, tintPixel, type PaletteTint } from './tint';
 import { sectionLayer, secIdx, sectionAt, windowBorderSpans, type SectionCut, type SectionLayer } from './section';
 
 export interface Frame2DOptions {
@@ -58,6 +59,9 @@ export interface Frame2DOptions {
   sectionLayer?: SectionLayer | null;
   // El clima (weather.ts): el viento mece lo que se mece (MaterialProps.sway). null o sin campo: el cuadro de siempre
   weather?: WeatherFrame | null;
+  // El tinte de la paleta (tint.ts): por código de color que se ve, un color destino y una mezcla. Al componer, sin
+  // rehornear; antes de la luz, la nieve y lo mojado. null o sin campo: el cuadro de siempre
+  tint?: PaletteTint | null;
 }
 
 // La capa de sección de unas opciones (o null), guardada por horneado: se rehace si cambia la caja o la imagen
@@ -389,6 +393,17 @@ function staticParts(state: RenderState, b: Baked, o: Frame2DOptions, sec: Secti
       if (sec.rgba[q * 4 + 3]) { view[t * 4] = sec.rgba[q * 4]!; view[t * 4 + 1] = sec.rgba[q * 4 + 1]!; view[t * 4 + 2] = sec.rgba[q * 4 + 2]!; view[t * 4 + 3] = 255; }
       else if (bg) { view[t * 4] = bg[0]; view[t * 4 + 1] = bg[1]; view[t * 4 + 2] = bg[2]; view[t * 4 + 3] = 255; }
       else { view[t * 4] = 0; view[t * 4 + 1] = 0; view[t * 4 + 2] = 0; view[t * 4 + 3] = 0; }
+    }
+  }
+  // El tinte de la paleta, sobre el color de lo quieto (el de la capa del corte donde la sustituye)
+  if (o.tint) {
+    const tab = tintTable(o.tint), pal = b.source.palette;
+    for (let y = 0; y < vh; y++) for (let x = 0; x < vw; x++) {
+      const t = y * vw + x, gx = vx + x, gy = vy + y;
+      if (gx < 0 || gy < 0 || gx >= b.width || gy >= b.height || depthBuf[t] === Infinity) continue;
+      const si = secIndex(sec, gx, gy), k = si >= 0 ? sec!.pick[si]! : b.pick[gy * b.width + gx]!;
+      if (Number.isNaN(k)) continue;
+      tintPixel(view, t * 4, tab, shownCode(pal, voxelAtKey(b.source, k), view[t * 4]!, view[t * 4 + 1]!, view[t * 4 + 2]!));
     }
   }
   // La nieve y lo mojado, sobre el color
