@@ -1,0 +1,144 @@
+// Las hojas que caen (WeatherFrame.fall.leaves, src/world/precipitation.ts): nacen en lo alto de las copas
+// (MaterialProps.canopy), las lleva el viento, con densidad 0..1 y tope; se ven solo en aire y por encima del suelo
+import { describe, expect, it } from 'vitest';
+import { FX_STRIDE, material, rgbOf, type Palette } from '../src/core';
+import { bakeWorld, type Baked } from '../src/world/bake';
+import { frame2D, type Frame2DOptions } from '../src/world/frame2d';
+import { StaticVoxels, WorldState } from '../src/world/state';
+import { WorldView, type Quarter } from '../src/world/view';
+import { Weather, type WeatherLevels } from '../src/world/weather';
+import type { LeafFall, WeatherFrame } from '../src/world/climate';
+import { fallSource, LEAF_MAX } from '../src/world/precipitation';
+
+const COPA = ['#1f4a2a', '#2f6b32', '#4f8f3c', '#86b84e'];
+const pal = (canopy: boolean): Palette => ({ ramps: [
+  { name: 'suelo', colors: ['#202020', '#606060', '#808080'] },
+  { name: 'tronco', colors: ['#2a1a10', '#6a4a30'] },
+  { name: 'copa', colors: COPA, material: 'follaje', ...(canopy ? { props: { canopy: true } } : {}) },
+] });
+const S = 128;
+// Un suelo y árboles (y una columna de piedra): tronco de z 3 a 8 y una copa de 5 x 5 x 3 encima (z 9..11), cada 16 vóxeles
+function setup(q: Quarter = 0, canopy = true, one = false, trees = true, at = 8) {
+  const s = new StaticVoxels(pal(canopy), S, S, -4, 40);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) for (let z = 0; z < 3; z++) s.set(x, y, z, material(0, 1));
+  for (let ty = at; ty < S - 2; ty += 16) for (let tx = at; tx < S - 2; tx += 16) {
+    if (!trees || (one && (tx !== 56 || ty !== 56))) continue;
+    for (let z = 3; z < 9; z++) s.set(tx, ty, z, material(1, 1));
+    for (let z = 9; z < 12; z++) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) s.set(tx + dx, ty + dy, z, material(2, 1 + ((dx + dy) & 1)));
+  }
+  // (y una columna de piedra de 4 x 4 hasta z 15, lejos de las copas: de ella no nace nada)
+  if (!one) for (let y = 60; y < 64; y++) for (let x = 0; x < 4; x++) for (let z = 3; z < 16; z++) s.set(x, y, z, material(0, 2));
+  const state = new WorldState(s, [], null, { seed: 1 }), view = new WorldView(state, q), b = bakeWorld(view.bakeable(), { topZ: 44, incline: 0.5, sky: true });
+  return { s, state, view, b };
+}
+const W = (levels: Partial<WeatherLevels>) => new Weather({ seed: 5, levels });
+const opts = (b: Baked, weather: WeatherFrame | null): Frame2DOptions => ({ vx: 0, vy: 0, vw: b.width, vh: b.height, time: 0, lights: true, ambient: [0.8, 0.8, 0.8], weather });
+const pts = (b: Baked, f: WeatherFrame) => {
+  const s = fallSource(b, opts(b, f), null), o: number[][] = [];
+  if (s) for (let k = 0; k < s.count; k++) o.push([...s.packed.subarray(k * FX_STRIDE, (k + 1) * FX_STRIDE)]);
+  return o;
+};
+const leaves = (l: Partial<LeafFall> = {}): WeatherFrame['fall'] => ({ leaves: { density: 1, ...l } });
+// Lo primero que no es copa ni aire, bajando desde lo más alto de la columna (z), y si el vóxel del punto está vacío
+const floorAt = (s: StaticVoxels, x: number, y: number) => { let z = s.height[y * S + x]! - 1; while (z >= s.zMin && (s.get(x, y, z) === 0 || s.get(x, y, z) > 32)) z--; return z; };
+
+describe('hojas que caen', () => {
+  it('nada sin copas, con densidad 0 o con tope 0; y el cuadro, el de siempre', () => {
+    const { b, state } = setup(0, false), ref = frame2D(state, b, opts(b, null));
+    expect(pts(b, { weather: W({}), tick: 30, fall: leaves() })).toEqual([]);
+    expect(frame2D(state, b, opts(b, { weather: W({}), tick: 30, fall: leaves() }))).toEqual(ref);
+    const t = setup(), ref2 = frame2D(t.state, t.b, opts(t.b, null));
+    for (const f of [leaves({ density: 0 }), leaves({ max: 0 }), {}]) expect(frame2D(t.state, t.b, opts(t.b, { weather: W({}), tick: 30, fall: f }))).toEqual(ref2);
+    expect(frame2D(t.state, t.b, opts(t.b, { weather: W({}), tick: 30, fall: leaves() }))).not.toEqual(ref2);
+  });
+
+  it('lo que no es copa no suelta nada (una columna de piedra, con la rampa de copa en la paleta)', () => {
+    const { b } = setup(0, true, false, false);
+    for (const wind of [[0, 0], [0.8, 0.2]]) for (let tick = 0; tick < 2400; tick += 31) expect(pts(b, { weather: W({ wind: wind as [number, number] }), tick, fall: leaves() })).toEqual([]);
+  });
+
+  it('solo en aire y por encima del suelo; nacen en las copas', () => {
+    const { s, b } = setup();
+    let n = 0, near = 0;
+    for (const wind of [[0, 0], [0.8, 0.2], [-0.6, -0.5]]) for (let tick = 0; tick < 1200; tick += 37) for (const p of pts(b, { weather: W({ wind: wind as [number, number] }), tick, fall: leaves() })) {
+      n++;
+      const [x, y, z] = p as [number, number, number], gx = Math.floor(x), gy = Math.floor(y);
+      expect(gx >= 0 && gy >= 0 && gx < S && gy < S).toBe(true);
+      expect(s.get(gx, gy, Math.floor(z))).toBe(0);
+      expect(Math.floor(z)).toBeGreaterThan(floorAt(s, gx, gy));
+      expect(z).toBeLessThan(12);
+      // (sin viento, junto a su árbol: la copa llega a 2 de su centro, y la hoja se mece 1,2 a los lados y, plana, lleva un punto 1 más a la derecha)
+      if (wind[0] === 0) { const off = (g: number) => { const d = (((g - 8) % 16) + 16) % 16; return Math.abs(d > 8 ? d - 16 : d); }; expect([x, y, off(gx) <= 5 && off(gy) <= 2]).toEqual([x, y, true]); near++; }
+    }
+    expect(n).toBeGreaterThan(300);
+    expect(near).toBeGreaterThan(50);
+  });
+
+  it('el viento las lleva', () => {
+    // (un solo árbol, en x 56: la media de x de sus hojas, contra él)
+    const { b } = setup(0, true, true);
+    const meanX = (wind: [number, number]) => { let sx = 0, n = 0; for (let tick = 0; tick < 4800; tick += 13) for (const p of pts(b, { weather: W({ wind }), tick, fall: leaves() })) { sx += p[0]! - 56; n++; } expect(n).toBeGreaterThan(50); return sx / n; };
+    const calm = meanX([0, 0]), east = meanX([0.9, 0]), west = meanX([-0.9, 0]);
+    expect(Math.abs(calm)).toBeLessThan(2);
+    expect(east).toBeGreaterThan(calm + 5);
+    expect(west).toBeLessThan(calm - 5);
+  });
+
+  it('la densidad y el tope', () => {
+    const { b } = setup();
+    const count = (l: Partial<LeafFall>) => { let n = 0; for (let tick = 0; tick < 1200; tick += 41) n += pts(b, { weather: W({}), tick, fall: leaves(l) }).length; return n; };
+    const full = count({}), quarter = count({ density: 0.25 });
+    expect(quarter).toBeGreaterThan(0);
+    expect(quarter).toBeLessThan(full * 0.5);
+    for (let tick = 0; tick < 600; tick += 41) expect(pts(b, { weather: W({}), tick, fall: leaves({ max: 5 }) }).length).toBeLessThanOrEqual(10);
+    expect(LEAF_MAX).toBeGreaterThan(0);
+  });
+
+  it('los colores: dos tonos de su copa, o los dados; con glow, luz propia', () => {
+    const { b } = setup();
+    const ramp = COPA.map(rgbOf).map((c) => c.join());
+    let n = 0;
+    for (let tick = 0; tick < 600; tick += 29) for (const p of pts(b, { weather: W({}), tick, fall: leaves() })) { expect(ramp).toContain(p.slice(3, 6).join()); expect(p[7]).toBe(0); n++; }
+    expect(n).toBeGreaterThan(20);
+    const colors = [[200, 80, 20], [230, 160, 40]] as const;
+    for (let tick = 0; tick < 600; tick += 29) for (const p of pts(b, { weather: W({}), tick, fall: leaves({ colors, glow: true }) })) { expect(colors.map((c) => c.join())).toContain(p.slice(3, 6).join()); expect(p[7]).toBe(1); }
+  });
+
+  it('salen del tick y la semilla: iguales al repetir, y con la lluvia no cambian las gotas', () => {
+    const { b } = setup();
+    const f = (tick: number, fall: WeatherFrame['fall']): WeatherFrame => ({ weather: W({ rain: 1, wind: [0.5, 0.1] }), tick, fall });
+    const a = pts(b, f(301, { ...leaves() })), again = pts(b, f(301, { ...leaves() }));
+    expect(again).toEqual(a);
+    const rain = pts(b, f(301, {}));
+    expect(a.slice(0, rain.length)).toEqual(rain);
+    expect(a.length).toBeGreaterThan(rain.length);
+  });
+
+  it('ninguna hoja dos veces, con la ventana corrida (origin) y en los 4 giros: una casilla que cae en dos trozos va con uno', () => {
+    let n = 0;
+    for (const q of [0, 1, 2, 3] as Quarter[]) {
+      // (los árboles en las fronteras de los trozos de 16: sus copas caen en cuatro)
+      const { s, b, view } = setup(q, true, false, true, 16);
+      for (const origin of [[2, 3], [7, -5]] as Array<[number, number]>) for (let tick = 0; tick < 900; tick += 47) {
+        const got = pts(b, { weather: W({ wind: [0.3, 0.2] }), tick, fall: leaves(), solid: s, camera: view.camera, origin }).map((p) => p.slice(0, 3).map((v) => v.toFixed(4)).join());
+        expect(new Set(got).size).toBe(got.length);
+        n += got.length;
+      }
+    }
+    expect(n).toBeGreaterThan(300);
+  });
+
+  for (const q of [1, 2, 3] as Quarter[]) {
+    it(`en la vista girada (giro ${q}), con los vóxeles del mundo: solo en aire y sobre el suelo`, () => {
+      const { s, b, view } = setup(q);
+      let n = 0;
+      for (let tick = 0; tick < 1200; tick += 53) for (const p of pts(b, { weather: W({ wind: [0.4, 0.3] }), tick, fall: leaves(), solid: s, camera: view.camera })) {
+        const [wx, wy] = view.camera.pointToWorld(Math.floor(p[0]!) + 0.5, Math.floor(p[1]!) + 0.5), gx = Math.floor(wx), gy = Math.floor(wy);
+        expect(s.get(gx, gy, Math.floor(p[2]!))).toBe(0);
+        expect(Math.floor(p[2]!)).toBeGreaterThan(floorAt(s, gx, gy));
+        n++;
+      }
+      expect(n).toBeGreaterThan(100);
+    });
+  }
+});

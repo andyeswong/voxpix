@@ -7,6 +7,10 @@ import type { Weather } from './weather';
 import { hash30, HASH_ONE } from '../worldgen/noise';
 
 export interface FallLook { colors?: readonly [readonly [number, number, number], readonly [number, number, number]]; glow?: boolean }
+// Las hojas que caen (precipitation.ts): nacen en lo alto de las copas (MaterialProps.canopy) y las lleva el viento. density
+// 0..1 (0: ninguna); max: cuántas a la vez como mucho (LEAF_MAX); colors: los dos colores entre los que sale cada una (si no,
+// dos tonos de la rampa de su copa); glow: con luz propia
+export interface LeafFall { density: number; max?: number; colors?: FallLook['colors']; glow?: boolean }
 // El clima de un cuadro. tick: el de la simulación. origin: el vóxel del mundo que es el (0, 0) del horneado sin girar (la
 // ventana que se corre). camera: la de la vista girada (WorldView.camera)
 export interface WeatherFrame {
@@ -18,7 +22,7 @@ export interface WeatherFrame {
   // Lluvia y nieve que caen (precipitation.ts): como mucho max a la vez. solid: los vóxeles del mundo sin girar ni cortar, de
   // donde sale lo alto de cada columna (por defecto, los del horneado)
   // rain, snow: los dos colores (0..255) entre los que sale cada gota o copo, y glow: con luz propia (se ven igual de noche)
-  fall?: { max?: number; rain?: FallLook; snow?: FallLook } | null;
+  fall?: { max?: number; rain?: FallLook; snow?: FallLook; leaves?: LeafFall | null } | null;
   solid?: StaticVoxels;
   // Lo que dejan, con un horneado con cielo: nieve sobre las caras de arriba y lo mojado (Weather.cover)
   cover?: boolean;

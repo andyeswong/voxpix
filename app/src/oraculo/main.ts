@@ -22,6 +22,8 @@ import { Weather, type WeatherLevels } from '../../../src/world/weather';
 import { climateTable, type WeatherFrame } from '../../../src/world/climate';
 import { swaySources, aquaticMask } from '../../../src/world/sway';
 import { tintCode } from '../../../src/world/tint';
+import { fallSource } from '../../../src/world/precipitation';
+import type { LeafFall, FallLook } from '../../../src/world/climate';
 import { WaterLayer } from '../../../src/world/water';
 import { generateMap, applyMap, mapWater } from '../../../src/world/mapgen';
 import { BlockSet, BlockGrid } from '../../../src/world/blocks';
@@ -129,12 +131,12 @@ function rt0FeetZ(state: WorldState, p: { x: number; y: number }): number { retu
 
 // Vegetación en un mundo generado: hierba, flores y arbustos sobre la hierba, hierba sumergida en
 // el fondo del lago, y un árbol con copa de follaje junto a una antorcha horneada (sombra a través de las hojas)
-function vegetate(w: World, at: [number, number], wind = false, algae = false, bare = false, afloat = false): void {
+function vegetate(w: World, at: [number, number], wind = false, algae = false, bare = false, afloat = false, canopy = false): void {
   const m = w.model;
   const names = ['hierba-alta', 'flor-roja', 'flor-amarilla', 'arbusto'];
   m.palette = { ...m.palette, ramps: [...m.palette.ramps, ...names.map((n) => structuredClone(FOLIAGE_RAMPS[n]!)), { name: 'hojas', colors: ['#14301f', '#1f4a2a', '#2f6b32', '#4f8f3c', '#86b84e'], kind: 'foliage' }] };
   if (wind) for (const r of m.palette.ramps) {
-    if (r.name === 'hojas') r.props = { sway: 2, anchor: 'self' };
+    if (r.name === 'hojas') r.props = { sway: 2, anchor: 'self', ...(canopy ? { canopy: true } : {}) };
     else if (names.includes(r.name)) r.props = { ...(bare ? { snow: false } : {}), sway: 3, anchor: 'root', reach: r.name === 'arbusto' ? 4 : 3 };
   }
   const ri = (n: string) => m.palette.ramps.findIndex((r) => r.name === n);
@@ -565,6 +567,16 @@ SCENARIOS.push({ name: 'tinte de la paleta, subido por partes', theme: 'medieval
 SCENARIOS.push({ name: 'tinte de la paleta, la ventana corrida y vuelta', theme: 'medieval', veg: true, pos: [172, 170], ticks: 60, shift: 'vuelta', clima: wind, tinte: { mix: 0.65 } });
 SCENARIOS.push({ name: 'tinte de la paleta, sin luces', theme: 'medieval', veg: true, pos: [204, 168], ticks: 45, lights: false, tinte: { mix: 0.7 } });
 SCENARIOS.push({ name: 'tinte de la paleta en oficina, sin clima', theme: 'oficina', ticks: 60, tinte: { mix: 0.55 } });
+// Las hojas que caen (WeatherFrame.fall.leaves) de la copa del árbol (MaterialProps.canopy): los puntos los pinta quien pinta
+// los efectos, igual en la CPU y la GPU. Con viento en los 4 giros, con lluvia, con sus colores y luz propia sin luces, con
+// corte, con el tinte de la paleta y con la ventana corrida y vuelta. El jugador, a un lado del árbol (si no, lo tapa)
+const otono = (fall: { leaves?: LeafFall; rain?: FallLook } = {}, levels: Partial<WeatherLevels> = { wind: [0.7, 0.3], gust: 0.5 }) => ({ levels, frame: { fall: { leaves: { density: 1 }, ...fall } } });
+for (const q of [0, 1, 2, 3] as Quarter[]) SCENARIOS.push({ name: `hojas que caen, giro ${q}`, theme: 'medieval', veg: true, pos: [226, 180], quarter: q, ticks: 97, clima: otono() });
+SCENARIOS.push({ name: 'hojas que caen con lluvia', theme: 'medieval', veg: true, cave: true, pos: [226, 180], ticks: 97, clima: otono({ rain: {} }, { rain: 1, wind: [0.7, 0.3] }) });
+SCENARIOS.push({ name: 'hojas que caen con sus colores y luz propia, sin luces', theme: 'medieval', veg: true, pos: [226, 180], ticks: 97, lights: false, clima: otono({ leaves: { density: 1, colors: [[210, 90, 30], [240, 170, 50]], glow: true } }) });
+SCENARIOS.push({ name: 'hojas que caen con corte', theme: 'medieval', veg: true, pos: [184, 180], ticks: 97, clima: otono(), section: { width: 16, painter: true, z: 3 } });
+SCENARIOS.push({ name: 'hojas que caen con el tinte de la paleta', theme: 'medieval', veg: true, pos: [226, 180], ticks: 97, clima: otono({ leaves: { density: 1, colors: [[200, 70, 30], [230, 140, 40]] } }), tinte: { mix: 0.8, only: /hojas/ } });
+SCENARIOS.push({ name: 'hojas que caen, la ventana corrida y vuelta', theme: 'medieval', veg: true, pos: [226, 180], ticks: 97, shift: 'vuelta', clima: otono() });
 SCENARIOS.push({ name: 'nieve con niebla sin luces', theme: 'medieval', cave: true, ticks: 64, lights: false, fog: true, clima: { levels: { snow: 1 }, frame: { fall: {}, cover: true }, snow: 0.7 } });
 SCENARIOS.push({ name: 'lluvia con fondo transparente', theme: 'medieval', cave: true, clearBg: true, ticks: 64, clima: { levels: { rain: 1, wind: [1, 0] }, frame: { fall: { max: 1000 }, cover: true }, wet: 1 } });
 SCENARIOS.push({ name: 'lluvia con la ventana corrida y vuelta', theme: 'medieval', veg: true, cave: true, pos: [172, 170], ticks: 60, shift: 'vuelta', clima: { levels: { rain: 1, wind: [1, 0] }, frame: { fall: {}, cover: true }, wet: 1, snow: 0.4 } });
@@ -617,6 +629,7 @@ interface Result {
   swayDiffer?: number;
   climaPx?: number;        // con clima: píxeles de la CPU que el clima cambia
   tintPx?: number;         // con tinte: píxeles de color de la CPU que el tinte cambia
+  leafPts?: number;        // con hojas que caen: puntos de lo que cae en el cuadro
   aquaPx?: number;         // con algas: píxeles de planta de agua en la vista, y de ellos los que difieren
   aquaDiffer?: number;
   waterPx?: number;        // con agua en un mundo alto: píxeles con un tono del agua en la CPU
@@ -723,7 +736,7 @@ async function run(): Promise<void> {
     if (sc.highWater) ({ world, state, spawn: highSpawn, lake } = highWaterWorld(!!sc.highWater.dig));
     if (sc.crop || sc.veg || sc.glass) {
       if (sc.crop) world = cropWorld(world, ...sc.crop);
-      if (sc.veg) vegetate(world, [204, 184], !!sc.clima, !!sc.algas, !!sc.bare, !!sc.flota);
+      if (sc.veg) vegetate(world, [204, 184], !!sc.clima, !!sc.algas, !!sc.bare, !!sc.flota, !!sc.clima?.frame?.fall?.leaves);
       if (sc.glass) glaze(world, [layout.spawn.x + 30, world.depth - 1 - layout.spawn.y + 6]);
       state = new WorldState(world.model, world.lights, new WaterLayer(world), { seed: layout.seed, fountain: world.fountain });
       addWorldFloaters(state, world);
@@ -940,6 +953,8 @@ async function run(): Promise<void> {
       if (!r.pass && (r.climaPx ?? 100) >= 100 && r.share <= TOL_SHARE && !r.colorOff && !r.alphaOff && r.mulOff2 <= r0.mulOff2 + room && r.addOff2 <= r0.addOff2 + room) r.pass = true;
     }
     if (glErrors.length) { r.glErrors = glErrors; r.pass = false; }
+    // (unas hojas que no se ven no prueban nada: cuántos puntos caen en la vista)
+    if (o.weather?.fall?.leaves) { r.leafPts = fallSource(b, o, sectionFor(b, o))?.count ?? 0; if (r.leafPts < 4) r.pass = false; }
     // (un tinte que no cambia nada no prueba nada: los píxeles de color que cambia en la CPU)
     if (o.tint) {
       const p1 = frame2DParts(rs, b, { ...o, tint: null }).view;

@@ -2082,6 +2082,27 @@ weather: { weather, tick, origin, camera, fall: { max: 350 }, cover: true, solid
   CPU y en la GPU. Es solo aspecto: no cambia ningún vóxel. Lo de dentro de un corte no lleva nada,
   salvo con `worldSky`.
 
+### Hojas que caen
+
+```ts
+{ name: 'hojas', material: 'follaje', props: { canopy: true, sway: 2, anchor: 'self' } }      // una copa: suelta hojas
+weather: { weather, tick, origin, camera, solid, fall: { leaves: { density: 0.7 } } }          // 0..1; 0 o sin leaves: ninguna
+fall: { leaves: { density: 1, max: 160, colors: [[200, 80, 20], [230, 160, 40]], glow: false } }
+```
+
+- Nacen en las columnas cuyo vóxel más alto es de una rampa con `canopy`, justo debajo de la copa (de lo que es copa sin hueco
+  desde arriba), y caen despacio, llevadas por el viento del clima, meciéndose a los lados y girando (de canto, un punto; de
+  plano, dos). Se ven en aire y hasta que llegan al suelo de su columna (lo primero que no es copa ni aire): no atraviesan un
+  tejado ni salen bajo tierra.
+- `density` es por cuadro, no del estado del clima: no entra en la huella ni en lo guardado. Un juego la saca de su estación.
+- Sin `colors`, cada hoja lleva el tono de su copa o el siguiente. Con `colors`, uno de los dos (las de otoño, p. ej.). Las
+  hojas no llevan el tinte de la paleta: si las copas se tiñen, conviene dar `colors` del mismo tono.
+- Son puntos de efectos como las gotas: las pinta quien pinta los efectos, igual en la CPU y en la GPU; no caen en lo que
+  sustituye un corte. Salen del tick, la semilla y lo alto de las columnas: no hay partículas guardadas.
+- Cuestan poco: solo se miran las casillas de los trozos (16 x 16 columnas) que tienen alguna copa arriba, y eso se guarda por
+  trozo hasta que el trozo cambia. Con densidad 0, nada.
+- Con lluvia o nieve a la vez, las gotas son las mismas: las hojas van detrás, con su propio tope.
+
 ### El agua con el clima
 
 `weather: { ..., waves: 1 }` riza el agua al pintarla: ondas que van con el viento y crecen con la ráfaga que pasa, y los
