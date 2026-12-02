@@ -14,9 +14,10 @@ const RAIN = { speed: 230, height: 80, drift: 70, colors: [[154, 180, 216], [122
 const SNOW = { speed: 16, height: 64, drift: 12, colors: [[255, 255, 255], [228, 236, 246]], points: 1, gap: 0 } as const;
 // Las hojas: caen despacio (vóxeles por segundo), las lleva el viento (vóxeles por segundo con viento 1), se mecen a los lados
 // (flutter vóxeles, hz vueltas por segundo) y giran (flip: se ven de canto, un punto, o planas, dos). Cada casilla de cell
-// vóxeles suelta una cada vuelta de life * rest segundos, en una columna suya al azar que tenga copa arriba, y vive life
+// vóxeles suelta per cada vuelta de life * rest segundos (cada una con su semilla), en una columna suya al azar que tenga copa
+// arriba, y vive life
 export const LEAF_MAX = 160;
-const LEAF = { speed: 4, drift: 9, flutter: 1.2, hz: 0.6, flip: 1.3, life: 3.2, rest: 1.25, cell: 4 } as const;
+const LEAF = { speed: 4, drift: 9, flutter: 1.2, hz: 0.6, flip: 1.3, life: 3.2, rest: 1.25, cell: 4, per: 3 } as const;
 
 const SNAP = 16;
 interface View { vx: number; vy: number; vw: number; vh: number; weather?: WeatherFrame | null }
@@ -235,13 +236,14 @@ function leafFall(b: Baked, o: View, f: WeatherFrame, tick: number, Kx: number, 
     const [p0, q0] = toView(kx * CHUNK, ky * CHUNK), [p1, q1] = toView((kx + 1) * CHUNK, (ky + 1) * CHUNK);
     const ca = Math.max(cx0, Math.floor((Math.min(p0, p1) - 1 + Kx) / cell)), cb = Math.min(cx1, Math.floor((Math.max(p0, p1) + 1 + Kx) / cell));
     const ra = Math.max(cy0, Math.floor((Math.min(q0, q1) - 1 + Ky) / cell)), rb = Math.min(cy1, Math.floor((Math.max(q0, q1) + 1 + Ky) / cell));
-    for (let cy = ra; cy <= rb && n < max; cy++) for (let cx = ca; cx <= cb && n < max; cx++) {
-    const phase = hash30(cx, cy, seed) / HASH_ONE + secs / period, lap = Math.floor(phase), t = (phase - lap) * period;
+    for (let cy = ra; cy <= rb && n < max; cy++) for (let cx = ca; cx <= cb && n < max; cx++) for (let kk = 0; kk < LEAF.per && n < max; kk++) {
+    const sd = (seed + kk * 0x3c6ef372) | 0;
+    const phase = hash30(cx, cy, sd) / HASH_ONE + secs / period, lap = Math.floor(phase), t = (phase - lap) * period;
     if (t >= LEAF.life) continue;
-    const h1 = hash30(cx + lap * 7919, cy, seed + 1);
+    const h1 = hash30(cx + lap * 7919, cy, sd + 1);
     if (h1 >= wantH) continue;
     // De dónde sale: una columna de la casilla, con copa arriba
-    const lx = (cx + hash30(cx, cy + lap * 7919, seed + 2) / HASH_ONE) * cell - Kx, ly = (cy + hash30(cx, cy + lap * 104729, seed + 3) / HASH_ONE) * cell - Ky;
+    const lx = (cx + hash30(cx, cy + lap * 7919, sd + 2) / HASH_ONE) * cell - Kx, ly = (cy + hash30(cx, cy + lap * 104729, sd + 3) / HASH_ONE) * cell - Ky;
     const c0 = col(lx, ly);
     if (c0 < 0) continue;
     const top = heights[c0]!;
@@ -249,7 +251,7 @@ function leafFall(b: Baked, o: View, f: WeatherFrame, tick: number, Kx: number, 
     if (Math.floor(sy0 / CHUNK) * wcols + Math.floor(sx0 / CHUNK) !== chunk) continue;
     const v0 = top > s.zMin ? s.get(sx0, sy0, top - 1) : 0;
     if (!tab.canopy[v0]) continue;
-    const h2 = hash30(cx, cy + lap * 3571, seed + 4), u = h2 / HASH_ONE;
+    const h2 = hash30(cx, cy + lap * 3571, sd + 4), u = h2 / HASH_ONE;
     // Nace justo debajo de la copa de su columna (de lo que es copa sin hueco desde arriba): así se ve desde que nace
     let zb = top - 1;
     for (let k = 0; zb > s.zMin && k < 32 && tab.canopy[s.get(sx0, sy0, zb - 1)]; k++) zb--;

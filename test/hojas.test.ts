@@ -84,6 +84,14 @@ describe('hojas que caen', () => {
     expect(west).toBeLessThan(calm - 5);
   });
 
+  it('cuántas: un árbol de copa de 5 x 5 deja de media más de 1,2 hojas a la vista (con una por casilla y vuelta eran 0,46)', () => {
+    const { b } = setup(0, true, true);
+    let n = 0, frames = 0;
+    for (let tick = 0; tick < 6000; tick += 7) { n += new Set(pts(b, { weather: W({}), tick, fall: leaves() }).map((p) => `${(p[3]! << 16) | (p[4]! << 8) | p[5]!}:${p[2]!.toFixed(3)}`)).size; frames++; }
+    console.log(`hojas a la vista por cuadro, un árbol: ${(n / frames).toFixed(2)}`);
+    expect(n / frames).toBeGreaterThan(1.2);
+  });
+
   it('la densidad y el tope', () => {
     const { b } = setup();
     const count = (l: Partial<LeafFall>) => { let n = 0; for (let tick = 0; tick < 1200; tick += 41) n += pts(b, { weather: W({}), tick, fall: leaves(l) }).length; return n; };
