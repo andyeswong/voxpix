@@ -2128,9 +2128,12 @@ frame2D(state, baked, { ...o, ice: { mix: 1, reach: 12, colors: [[188, 214, 228]
 - Opaco: dos colores (el segundo en 1 de cada 4 píxeles de la trama), con la luz y el brillo de la superficie, sin reflejo
   ni transparencia (lo de debajo, las plantas de agua también, no se ve).
 - La cuenta va en enteros, igual en la CPU y en la GPU. La distancia de cada celda a la orilla sale de un campo
-  (`waterlook.ts`, `shoreField`: la distancia euclídea exacta, en dos pasadas) que se rehace solo cuando cambia qué celdas son
-  orilla (`water.ts`, `iceField`, que lo mira en cada cuadro con una comparación por celda) y se sube entero a la GPU en ese
-  momento. El shader lee un texel por píxel: el coste no crece con `reach`.
+  (`waterlook.ts`, `shoreField`: la distancia euclídea exacta, en dos pasadas) que guarda cada rejilla de agua (`water.ts`,
+  `iceField`). Con una vista del agua (`WaterView`: girada, con corte o de una ventana que se corre) solo mira lo que su
+  registro dice que cambió, se corre con la ventana y rehace el recuadro de lo cambiado con margen; el agua que esconde el
+  corte de la vista no cuenta como orilla (andar con el corte no rehace nada). Sin registro, mira toda la rejilla (una
+  comparación por celda). La primera vez lo calcula entero (unos 4 ms sin freno para 256 x 256 celdas). El shader lee un texel
+  por píxel: el coste no crece con `reach`. `iceFieldStats` cuenta lo mirado y lo rehecho.
 
 ### El sol
 

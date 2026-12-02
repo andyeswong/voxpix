@@ -124,6 +124,8 @@ class WaterView implements WaterSurface {
   readonly gh: number;
   readonly sim: { depth: Float32Array; ground: Float32Array; solid: Uint8Array };
   readonly basin: Uint8Array;
+  // 1 donde el agua está pero el corte de la vista la esconde (su profundidad, aquí, 0): para el hielo no es orilla
+  readonly hidden: Uint8Array;
   private readonly map: Int32Array;
   // Lo copiado: hasta qué cambio del agua (WaterLayer.changesSince), si falta la primera copia entera, y las columnas del
   // mundo cuyo corte cambió desde la última (en celdas del agua; x0 > x1: ninguna)
@@ -151,6 +153,7 @@ class WaterView implements WaterSurface {
     const n = this.gw * this.gh;
     this.sim = { depth: new Float32Array(n), ground: new Float32Array(n), solid: new Uint8Array(n) };
     this.basin = new Uint8Array(n);
+    this.hidden = new Uint8Array(n);
     this.map = new Int32Array(n);
     for (let gy = 0; gy < this.gh; gy++) for (let gx = 0; gx < this.gw; gx++) {
       const i = gy * this.gw + gx;
@@ -239,7 +242,7 @@ class WaterView implements WaterSurface {
     }
     for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) {
       const i = gy * this.gw + gx, j = m[i]!;
-      if (j < 0) { if (out.depth[i] !== 0) { out.depth[i] = 0; if (gx < dx0) dx0 = gx; if (gx > dx1) dx1 = gx; if (gy < dy0) dy0 = gy; if (gy > dy1) dy1 = gy; } continue; }
+      if (j < 0) { this.hidden[i] = 0; if (out.depth[i] !== 0) { out.depth[i] = 0; if (gx < dx0) dx0 = gx; if (gx > dx1) dx1 = gx; if (gy < dy0) dy0 = gy; if (gy > dy1) dy1 = gy; } continue; }
       const wx = j % gw, wy = (j - wx) / gw, p = s.at(wx, wy);
       const g = s.ground[p]!, so = s.solid[p]!, ba = this.src.isBasin(p) ? 1 : 0;
       if (out.ground[i] !== g || out.solid[i] !== so || this.basin[i] !== ba) {
@@ -247,7 +250,9 @@ class WaterView implements WaterSurface {
         out.ground[i] = g; out.solid[i] = so; this.basin[i] = ba;
       }
       let d = s.depth[p]!;
-      if (hide && d > 0 && s.ground[p]! + d > hide(wx * WATER_CELL + 1, wy * WATER_CELL + 1)) d = 0;
+      const hid = !!hide && d > 0 && s.ground[p]! + d > hide(wx * WATER_CELL + 1, wy * WATER_CELL + 1);
+      if (hid) d = 0;
+      this.hidden[i] = hid ? 1 : 0;
       if (out.depth[i] !== d) { out.depth[i] = d; if (gx < dx0) dx0 = gx; if (gx > dx1) dx1 = gx; if (gy < dy0) dy0 = gy; if (gy > dy1) dy1 = gy; }
     }
     sb[0] = bx0; sb[1] = by0; sb[2] = bx1; sb[3] = by1;
@@ -272,6 +277,7 @@ class WaterView implements WaterSurface {
     shiftGrid(this.sim.ground, W, H, 1, cx, cy, 0);
     shiftGrid(this.sim.solid, W, H, 1, cx, cy, 1);
     shiftGrid(this.basin, W, H, 1, cx, cy, 0);
+    shiftGrid(this.hidden, W, H, 1, cx, cy, 0);
     this.shifts++;
     this.log([cx, cy], null);
   }

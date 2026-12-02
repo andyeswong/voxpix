@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { material, type Palette } from '../src/core';
 import { bakeWorld, type Baked } from '../src/world/bake';
 import { frame2DParts, type Frame2DOptions } from '../src/world/frame2d';
-import { StaticVoxels, WorldState } from '../src/world/state';
-import { WaterLayer, iceField, ICE_CELLS, type WaterGrid } from '../src/world/water';
+import { StaticVoxels, WorldState, shiftGrid } from '../src/world/state';
+import { WaterLayer, iceField, iceFieldStats, ICE_CELLS, type WaterGrid } from '../src/world/water';
 import { WorldView, type Quarter } from '../src/world/view';
 import { ICE_COLORS, ICE_FAR, NO_SHORE, iceLook, isIce, shoreDist2, shoreField, type IceOptions } from '../src/world/waterlook';
 import type { World } from '../src/world/build';
@@ -161,6 +161,68 @@ describe('hielo sobre el agua en reposo', () => {
       for (let i = 0; i < N; i += 7) for (const o of [{ mix: 1, reach: 32 }, { mix: 0.4 }]) { const L = iceLook(o)!; for (const bq of [0, 15]) expect(isIce(L, got.field[i]!, bq)).toBe(isIce(L, fresh[i]!, bq)); }
     }
     expect(partial).toBeGreaterThan(30);
+  });
+
+  it('andando sobre el hielo con un corte que sigue al jugador: el campo no se rehace si el agua no cambia', () => {
+    const { state } = pool(), view = new WorldView(state, 0, { cut: true }), b = bakeWorld(view.bakeable(), { topZ: 32, incline: 0.5 });
+    const step = (k: number) => {
+      // (una caja de corte de 10 x 10 que anda por encima de la poza: esconde el agua de dentro, z 8 > 5)
+      const x = 10 + (k % 20), y = 12 + Math.floor(k / 20);
+      view.setCut({ x0: x, y0: y, x1: x + 9, y1: y + 9, zTop: 5 });
+      return frame2DParts(view.frame(), b, opts(b, { mix: 1, reach: 32 })).view;
+    };
+    const first = step(0);
+    expect(iceCount(first)).toBeGreaterThan(100);
+    expect((view.frame().water as unknown as { hidden?: Uint8Array }).hidden).toBeTruthy();
+    const s0 = { ...iceFieldStats };
+    for (let k = 1; k < 40; k++) step(k);
+    expect([iceFieldStats.full - s0.full, iceFieldStats.partial - s0.partial]).toEqual([0, 0]);
+    // (solo se miran las cajas que cambiaron, no la rejilla entera en cada cuadro)
+    const W = view.frame().water as unknown as WaterGrid;
+    expect((iceFieldStats.scanned - s0.scanned) / (iceFieldStats.calls - s0.calls)).toBeLessThan(W.gw * W.gh / 4);
+  });
+
+  it('al correrse la ventana, el campo se corre con ella: exacto en lo que puede helar, sin rehacerlo entero', () => {
+    // (una rejilla con registro como WaterView: corrimientos y cajas de lo cambiado; lo que entra, pared)
+    const gw = 80, gh = 60, N = gw * gh;
+    let world = (x: number, y: number) => ((x * 7 + y * 3) % 23 === 0 || (x % 37 < 2) ? 0 : 3);   // agua con islas y canales secos
+    let ox = 0, oy = 0, sv = 0;
+    const ops: Array<{ v: number; shift: [number, number] | null; box: [number, number, number, number] | null }> = [];
+    const w = { gw, gh, sim: { depth: new Float32Array(N), ground: new Float32Array(N), solid: new Uint8Array(N) }, basin: new Uint8Array(N).fill(1), tones: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]] as [number, number, number][],
+      since(v: number) {
+        if (v === sv) return { v, all: false, shift: null, box: null };
+        if (!ops.length || ops[0]!.v > v + 1) return { v: sv, all: true, shift: null, box: null };
+        let sx = 0, sy = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let k = ops.length - 1; k >= 0 && ops[k]!.v > v; k--) { const o = ops[k]!; if (o.shift) { sx += o.shift[0]; sy += o.shift[1]; continue; } const bb = o.box!; x0 = Math.min(x0, bb[0] - sx); y0 = Math.min(y0, bb[1] - sy); x1 = Math.max(x1, bb[2] - sx); y1 = Math.max(y1, bb[3] - sy); }
+        x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(gw - 1, x1); y1 = Math.min(gh - 1, y1);
+        return { v: sv, all: false, shift: sx || sy ? [sx, sy] as [number, number] : null, box: x0 <= x1 && y0 <= y1 ? [x0, y0, x1, y1] as [number, number, number, number] : null };
+      },
+      staticSince(v: number) { return this.since(v); }, depthSince(v: number) { return this.since(v); },
+    };
+    const load = (x0: number, y0: number, x1: number, y1: number) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { w.sim.depth[y * gw + x] = world(x + ox, y + oy); w.sim.solid[y * gw + x] = 0; } ops.push({ v: ++sv, shift: null, box: [x0, y0, x1, y1] }); };
+    load(0, 0, gw - 1, gh - 1);
+    iceField(w as unknown as WaterGrid);
+    let fullAxis = 0;
+    for (const [dx, dy] of [[4, 0], [0, 6], [-8, 0], [0, -3], [3, -5], [10, 10]] as const) {
+      const f0 = iceFieldStats.full;
+      // (como WaterView.shift: la copia se corre; lo que entra, pared seca, hasta que se carga)
+      ox += dx; oy += dy;
+      shiftGrid(w.sim.depth, gw, gh, 1, dx, dy, 0); shiftGrid(w.sim.solid, gw, gh, 1, dx, dy, 1);
+      ops.push({ v: ++sv, shift: [dx, dy], box: null });
+      const got = iceField(w as unknown as WaterGrid);
+      const fresh = shoreField(gw, gh, (j) => !!w.sim.solid[j] || w.sim.depth[j]! < 0.04 || !w.basin[j]);
+      for (let i = 0; i < N; i++) if (fresh[i]! < 4 * ICE_CELLS * ICE_CELLS) expect([dx, dy, i, got.field[i]]).toEqual([dx, dy, i, fresh[i]]);
+      // (y se carga lo que entró)
+      if (dx > 0) load(gw - dx, 0, gw - 1, gh - 1); if (dx < 0) load(0, 0, -dx - 1, gh - 1);
+      if (dy > 0) load(0, gh - dy, gw - 1, gh - 1); if (dy < 0) load(0, 0, gw - 1, -dy - 1);
+      const got2 = iceField(w as unknown as WaterGrid);
+      const fresh2 = shoreField(gw, gh, (j) => !!w.sim.solid[j] || w.sim.depth[j]! < 0.04 || !w.basin[j]);
+      for (let i = 0; i < N; i++) if (fresh2[i]! < 4 * ICE_CELLS * ICE_CELLS) expect([dx, dy, 'cargado', i, got2.field[i]]).toEqual([dx, dy, 'cargado', i, fresh2[i]]);
+      if (!dx || !dy) fullAxis += iceFieldStats.full - f0;
+    }
+    // (en un eje, nunca entero; en diagonal, lo cargado por dos lados se junta en una caja que puede ser casi toda la rejilla)
+    expect(fullAxis).toBe(0);
+    world = () => 0;
   });
 
   it('la distancia a la orilla y el umbral, en enteros', () => {
