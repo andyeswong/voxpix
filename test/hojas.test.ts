@@ -8,7 +8,7 @@ import { StaticVoxels, WorldState } from '../src/world/state';
 import { WorldView, type Quarter } from '../src/world/view';
 import { Weather, type WeatherLevels } from '../src/world/weather';
 import type { LeafFall, WeatherFrame } from '../src/world/climate';
-import { fallSource, LEAF_MAX } from '../src/world/precipitation';
+import { fallSource, LEAF_MAX, setLeafEpoch } from '../src/world/precipitation';
 
 const COPA = ['#1f4a2a', '#2f6b32', '#4f8f3c', '#86b84e'];
 const pal = (canopy: boolean): Palette => ({ ramps: [
@@ -101,6 +101,23 @@ describe('hojas que caen', () => {
     for (let z = 3; z < 9; z++) s.set(90, 90, z, material(1, 1));
     for (let z = 9; z < 12; z++) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) s.set(90 + dx, 90 + dy, z, material(2, 1));
     expect(count(4000)).toBeGreaterThan(50);
+  });
+
+  it('las candidatas de cada ventana de tiempo dan lo mismo vengan de donde vengan: hacia delante, hacia atrás y a saltos', () => {
+    const { b } = setup();
+    const f = (tick: number, density: number): WeatherFrame => ({ weather: W({ wind: [0.3, -0.2] }), tick, fall: leaves({ density, max: 5000 }) });
+    for (const density of [1, 0.4]) {
+      const ticks: number[] = [];
+      for (let t = 0; t < 400; t += 2) ticks.push(t);
+      const fwd = new Map<number, string>();
+      for (const t of ticks) fwd.set(t, JSON.stringify(pts(b, f(t, density))));
+      for (const t of [...ticks].reverse()) expect([density, t, JSON.stringify(pts(b, f(t, density)))]).toEqual([density, t, fwd.get(t)]);
+      for (const t of [398, 30, 210, 2, 300, 0, 31 * 2]) expect([density, t, JSON.stringify(pts(b, f(t, density)))]).toEqual([density, t, fwd.get(t)]);
+      // (y contra la referencia: una ventana de un instante, en la que cada paso saca solo la vuelta viva de cada columna)
+      setLeafEpoch(1e-6);
+      try { for (const t of ticks) expect([density, t, 'ref', JSON.stringify(pts(b, f(t, density)))]).toEqual([density, t, 'ref', fwd.get(t)]); } finally { setLeafEpoch(0.5); }
+      expect([...fwd.values()].filter((v) => v !== '[]').length).toBeGreaterThan(150);
+    }
   });
 
   it('la densidad y el tope', () => {

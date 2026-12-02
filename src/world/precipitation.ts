@@ -176,7 +176,10 @@ function leafTable(p: Palette): { canopy: Uint8Array; rgb: Uint8Array; any: bool
 // desde arriba). Se vuelve a mirar si el trozo cambió (su versión)
 // (y, por columna con copa, su fase y su número al azar, de los ruidos de su columna en el mundo: se guardan con la semilla y el
 // origen con que se sacaron, y se rehacen si cambian)
-interface CanopyChunk { ver: number; cols: Int32Array; zb: Int16Array; floor: Int16Array; ph: Float64Array; r0: Float64Array; key: [number, number, number] }
+// (cand: las hojas candidatas de una ventana de LEAF_EPOCH segundos: columna y vuelta de las que sueltan y están vivas en algún
+// momento de ella, con lo que no cambia en su vuelta; se rehace al cambiar de ventana o de semilla, origen, giro o densidad)
+interface LeafCand { epoch: number; key: string; n: number; li: Int32Array; lap: Float64Array; lx: Float64Array; ly: Float64Array; u: Float64Array; h1: Int32Array; v0: Int32Array }
+interface CanopyChunk { ver: number; cols: Int32Array; zb: Int16Array; floor: Int16Array; ph: Float64Array; r0: Float64Array; key: [number, number, number]; cand: LeafCand | null }
 const canopyChunks = new WeakMap<StaticVoxels, { recs: Array<CanopyChunk | null>; tab: Uint8Array }>();
 function canopyChunk(s: StaticVoxels, tab: Uint8Array, c: number): CanopyChunk {
   let m = canopyChunks.get(s);
@@ -196,7 +199,7 @@ function canopyChunk(s: StaticVoxels, tab: Uint8Array, c: number): CanopyChunk {
       got.push(y * s.width + x); zbs.push(zb);
     }
   }
-  r = { ver: s.versions[c]!, cols: Int32Array.from(got), zb: Int16Array.from(zbs), floor, ph: new Float64Array(got.length), r0: new Float64Array(got.length), key: [NaN, NaN, NaN] };
+  r = { ver: s.versions[c]!, cols: Int32Array.from(got), zb: Int16Array.from(zbs), floor, ph: new Float64Array(got.length), r0: new Float64Array(got.length), key: [NaN, NaN, NaN], cand: null };
   m.recs[c] = r;
   return r;
 }
@@ -208,6 +211,40 @@ function canopyChunk(s: StaticVoxels, tab: Uint8Array, c: number): CanopyChunk {
 // semilla y lo alto de las columnas, con los ruidos anclados al mundo (la columna más el origen de la ventana). Solo se
 // recorren las columnas con copa de los trozos que pueden dar algo a la vista (canopyChunk): lo que cuesta va con las
 // copas, no con la vista
+// Las candidatas de un trozo en la ventana de tiempo epoch: por columna con copa, las vueltas que se solapan con la ventana y en
+// las que suelta (la sucesión de razón áurea desde su número al azar), con lo que no cambia en su vuelta: el punto de la
+// columna donde nace (en la vista), su prisa (u), su ruido de color (h1) y el vóxel de su copa. Mismas cuentas que si se
+// sacaran en cada paso: lo que sale es lo mismo
+let LEAF_EPOCH = 0.5;
+// (para probar: otra ventana; muy pequeña, cada paso saca sus candidatas, que es lo mismo que sin ellas)
+export function setLeafEpoch(sec: number): void { LEAF_EPOCH = sec; }
+function leafCandidates(rec: CanopyChunk, epoch: number, key: string, sw: number, keyX: number, keyY: number, seed: number, period: number, wantP: number,
+  turned: boolean, ax: number, ay: number, bx: number, by: number, cx_: number, cy_: number, s: StaticVoxels, heights: Int16Array): LeafCand {
+  const s0 = epoch * LEAF_EPOCH, s1 = s0 + LEAF_EPOCH, list = rec.cols, L: number[] = [], lis: number[] = [];
+  for (let li = 0; li < list.length; li++) {
+    const ph = rec.ph[li]!;
+    // (la vuelta lap está viva de (lap - ph) * period a eso más life: las que se solapan con [s0, s1])
+    const a = Math.floor(ph + (s0 - LEAF.life) / period), z = Math.floor(ph + s1 / period);
+    for (let lap = a; lap <= z; lap++) {
+      const g = rec.r0[li]! + lap * GOLDEN;
+      if (g - Math.floor(g) >= wantP) continue;
+      lis.push(li); L.push(lap);
+    }
+  }
+  const n = lis.length, C: LeafCand = { epoch, key, n, li: Int32Array.from(lis), lap: Float64Array.from(L), lx: new Float64Array(n), ly: new Float64Array(n), u: new Float64Array(n), h1: new Int32Array(n), v0: new Int32Array(n) };
+  for (let k = 0; k < n; k++) {
+    const li = lis[k]!, lap = L[k]!, c0 = list[li]!, sx0 = c0 % sw, sy0 = (c0 - sx0) / sw, hx = sx0 + keyX, hy = sy0 + keyY;
+    C.h1[k] = hash30(hx + lap * 7919, hy, seed + 1);
+    // De dónde sale: un punto al azar de su columna, en la vista
+    const fx = hash30(hx, hy + lap * 7919, seed + 2) / HASH_ONE, fy = hash30(hx, hy + lap * 104729, seed + 3) / HASH_ONE;
+    if (turned) { const px = sx0 + fx, py = sy0 + fy; C.lx[k] = (px - ax) * bx + (py - ay) * by; C.ly[k] = (px - ax) * cx_ + (py - ay) * cy_; }
+    else { C.lx[k] = sx0 + fx; C.ly[k] = sy0 + fy; }
+    C.v0[k] = s.get(sx0, sy0, heights[c0]! - 1);
+    C.u[k] = hash30(hx, hy + lap * 3571, seed + 4) / HASH_ONE;
+  }
+  return C;
+}
+
 // (para medir: lo acumulado de las llamadas que generan hojas: cuántas, trozos con copa y columnas recorridos, hojas que
 // salen y milisegundos)
 export const leafStats = { calls: 0, chunks: 0, columns: 0, leaves: 0, ms: 0 };
@@ -223,19 +260,19 @@ function leafFall(b: Baked, o: View, f: WeatherFrame, tick: number, Kx: number, 
   // La vista y el mundo: de un punto de la vista, su columna del mundo; y al revés, de una columna del mundo, el píxel de la
   // vista cuyo centro cae en ella (un giro de 90°: la inversa es la traspuesta)
   const toWorld = (x: number, y: number): [number, number] => turned ? [Math.floor(ax + (Math.floor(x) + 0.5) * bx + (Math.floor(y) + 0.5) * cx_), Math.floor(ay + (Math.floor(x) + 0.5) * by + (Math.floor(y) + 0.5) * cy_)] : [Math.floor(x), Math.floor(y)];
-  const col = (x: number, y: number): number => {
-    const [gx, gy] = toWorld(x, y);
-    return gx >= 0 && gy >= 0 && gx < sw && gy < sdep ? gy * sw + gx : -1;
-  };
   // Se ve un punto si su vóxel está vacío y no ha llegado al suelo de su columna (lo primero que no es copa ni aire, bajando
-  // desde lo más alto)
+  // desde lo más alto). (Sin crear nada por punto: la columna con cuentas sueltas, y el trozo de la lista ya guardada)
+  const recs = canopyChunks.get(s)?.tab === tab.canopy ? canopyChunks.get(s)!.recs : null, vers = s.versions;
   const seen = (x: number, y: number, z: number): boolean => {
-    const c = col(x, y);
-    if (c < 0) return false;
-    const gx = c % sw, gy = (c - gx) / sw, zi = Math.floor(z);
+    let gx = Math.floor(x), gy = Math.floor(y);
+    if (turned) { const px = gx + 0.5, py = gy + 0.5; gx = Math.floor(ax + px * bx + py * cx_); gy = Math.floor(ay + px * by + py * cy_); }
+    if (gx < 0 || gy < 0 || gx >= sw || gy >= sdep) return false;
+    const zi = Math.floor(z);
     if (zi < s.zMin || (zi <= s.zMax && s.get(gx, gy, zi))) return false;
-    const kx = Math.floor(gx / CHUNK), ky = Math.floor(gy / CHUNK);
-    return zi > canopyChunk(s, tab.canopy, ky * wcols + kx).floor[(gy - ky * CHUNK) * CHUNK + gx - kx * CHUNK]!;
+    const kx = Math.floor(gx / CHUNK), ky = Math.floor(gy / CHUNK), c = ky * wcols + kx;
+    let rec = recs ? recs[c] : null;
+    if (!rec || rec.ver !== vers[c]) rec = canopyChunk(s, tab.canopy, c);
+    return zi > rec.floor[(gy - ky * CHUNK) * CHUNK + gx - kx * CHUNK]!;
   };
   const w = f.weather, lv = w.levels(tick), wind = cam ? cam.dirToView(lv.wind[0], lv.wind[1]) : lv.wind;
   const vxw = wind[0]! * LEAF.drift, vyw = wind[1]! * LEAF.drift, secs = tick / 60, period = LEAF.life * LEAF.rest, seed = (w.seed ^ 0x5bd1e995) | 0;
@@ -243,6 +280,8 @@ function leafFall(b: Baked, o: View, f: WeatherFrame, tick: number, Kx: number, 
   // (los ruidos van por columna del mundo: con los vóxeles del mundo, más el origen de la ventana; si no, por columna de la vista
   // más su desplazamiento)
   const [ox, oy] = f.origin ?? [0, 0], keyX = turned ? ox : Kx, keyY = turned ? oy : Ky;
+  // (lo que hace distintas las candidatas además de la ventana: la densidad y el giro)
+  const ckey = `${wantP}|${LEAF_EPOCH}|${turned ? [ax, ay, bx, by, cx_, cy_].join() : ''}`;
   // Lo que puede dar algo a la vista: las columnas de la vista, más lo que lleva el viento en una vida, y las filas cuyo aire
   // cae en ella; en el mundo, los trozos que tocan ese recuadro
   const mx = Math.abs(vxw) * LEAF.life + LEAF.flutter + 2, my = Math.abs(vyw) * LEAF.life + 2;
@@ -254,26 +293,25 @@ function leafFall(b: Baked, o: View, f: WeatherFrame, tick: number, Kx: number, 
   let q = out.all * FX_STRIDE, n = 0;
   for (let ky = Math.floor(gy0 / CHUNK); ky <= Math.floor(gy1 / CHUNK) && n < max; ky++) for (let kx = Math.floor(gx0 / CHUNK); kx <= Math.floor(gx1 / CHUNK) && n < max; kx++) {
     const rec = canopyChunk(s, tab.canopy, ky * wcols + kx), list = rec.cols;
-    if (list.length) { leafStats.chunks++; leafStats.columns += list.length; }
+    if (!list.length) continue;
+    leafStats.chunks++;
     if (rec.key[0] !== seed || rec.key[1] !== keyX || rec.key[2] !== keyY) {
       for (let li = 0; li < list.length; li++) { const c0 = list[li]!, sx0 = c0 % sw, sy0 = (c0 - sx0) / sw; rec.ph[li] = hash30(sx0 + keyX, sy0 + keyY, seed) / HASH_ONE; rec.r0[li] = hash30(sx0 + keyX, sy0 + keyY, seed + 5) / HASH_ONE; }
       rec.key = [seed, keyX, keyY];
+      rec.cand = null;
     }
-    for (let li = 0; li < list.length && n < max; li++) {
-      // Su fase y, en cada vuelta, si suelta: la sucesión de razón áurea desde su número al azar (sin ruidos por columna y paso)
-      const phase = rec.ph[li]! + secs / period, lap = Math.floor(phase), t = (phase - lap) * period;
+    // Las candidatas de esta ventana de tiempo (se rehacen al cambiar de ventana: el recorrido de todas las columnas, una vez
+    // cada LEAF_EPOCH segundos y no en cada paso)
+    const epoch = Math.floor(secs / LEAF_EPOCH);
+    let C = rec.cand;
+    if (!C || C.epoch !== epoch || C.key !== ckey) { C = rec.cand = leafCandidates(rec, epoch, ckey, sw, keyX, keyY, seed, period, wantP, turned, ax, ay, bx, by, cx_, cy_, s, heights); leafStats.columns += list.length; }
+    for (let k = 0; k < C.n && n < max; k++) {
+      // Su fase: viva si es la vuelta de la candidata y le queda vida
+      const li = C.li[k]!, lap = C.lap[k]!, phase = rec.ph[li]! + secs / period;
+      if (Math.floor(phase) !== lap) continue;
+      const t = (phase - lap) * period;
       if (t >= LEAF.life) continue;
-      const g = rec.r0[li]! + lap * GOLDEN;
-      if (g - Math.floor(g) >= wantP) continue;
-      const c0 = list[li]!, sx0 = c0 % sw, sy0 = (c0 - sx0) / sw, hx = sx0 + keyX, hy = sy0 + keyY;
-      const h1 = hash30(hx + lap * 7919, hy, seed + 1);
-      // De dónde sale: un punto al azar de su columna, en la vista
-      const fx = hash30(hx, hy + lap * 7919, seed + 2) / HASH_ONE, fy = hash30(hx, hy + lap * 104729, seed + 3) / HASH_ONE;
-      let lx: number, ly: number;
-      if (turned) { const px = sx0 + fx, py = sy0 + fy; lx = (px - ax) * bx + (py - ay) * by; ly = (px - ax) * cx_ + (py - ay) * cy_; }
-      else { lx = sx0 + fx; ly = sy0 + fy; }
-      const top = heights[c0]!, v0 = s.get(sx0, sy0, top - 1);
-      const h2 = hash30(hx, hy + lap * 3571, seed + 4), u = h2 / HASH_ONE;
+      const h1 = C.h1[k]!, lx = C.lx[k]!, ly = C.ly[k]!, v0 = C.v0[k]!, u = C.u[k]!;
       // Nace justo debajo de la copa de su columna (canopyChunk.zb): así se ve desde que nace
       const zb = rec.zb[li]!;
       // Su movimiento: baja (con su propia prisa), el viento la lleva, se mece a un lado y gira
