@@ -329,8 +329,11 @@ export class StaticVoxels implements VoxelSource {
     g(this.expoF as unknown as CopyArr, nz, null); g(this.expoFOk as unknown as CopyArr, nz, null); g(this.expoFAt, nz, -1);
   }
 
+  // Cuántos trozos se ha corrido el contenido en total (shift y shiftJob): quien guarde algo por trozo lo corre igual
+  shiftedChunks: [number, number] = [0, 0];
   // Lo que entra y el borde nuevo, tras correr (shift o shiftJob)
   private finishShift(dcx: number, dcy: number): void {
+    this.shiftedChunks = [this.shiftedChunks[0] + dcx, this.shiftedChunks[1] + dcy];
     const C = this.cols, R = this.rows;
     // Los que entran: versión nueva y su caja entera; los del borde nuevo (un vecino que estaba dentro ahora queda fuera: su
     // máscara se hizo con él, y con aire fuera se ven caras que antes no), también cambiados y sin máscaras. Un vecino que

@@ -8,7 +8,7 @@ import { StaticVoxels, WorldState } from '../src/world/state';
 import { WorldView, type Quarter } from '../src/world/view';
 import { Weather, type WeatherLevels } from '../src/world/weather';
 import type { LeafFall, WeatherFrame } from '../src/world/climate';
-import { fallSource, LEAF_MAX, setLeafEpoch } from '../src/world/precipitation';
+import { fallSource, LEAF_MAX, setLeafEpoch, leafStats } from '../src/world/precipitation';
 
 const COPA = ['#1f4a2a', '#2f6b32', '#4f8f3c', '#86b84e'];
 const pal = (canopy: boolean): Palette => ({ ramps: [
@@ -118,6 +118,31 @@ describe('hojas que caen', () => {
       try { for (const t of ticks) expect([density, t, 'ref', JSON.stringify(pts(b, f(t, density)))]).toEqual([density, t, 'ref', fwd.get(t)]); } finally { setLeafEpoch(0.5); }
       expect([...fwd.values()].filter((v) => v !== '[]').length).toBeGreaterThan(150);
     }
+  });
+
+  it('al correrse la ventana (StaticVoxels.shift) las hojas siguen al mundo y solo se rehacen los trozos que entran', () => {
+    const { s, b } = setup();
+    const fresh = (src: StaticVoxels) => { const c = new StaticVoxels(src.palette, src.width, src.depth, src.zMin, src.zMax); c.importChunks(src.exportChunks()); return c; };
+    const f = (solid: StaticVoxels, tick: number, origin: [number, number]): WeatherFrame => ({ weather: W({ wind: [0.2, 0.1] }), tick, fall: leaves({ max: 5000 }), solid, origin });
+    let origin: [number, number] = [0, 0];
+    pts(b, f(s, 100, origin));
+    for (const [dx, dy] of [[1, 0], [0, 1], [-2, 0], [1, -1]] as const) {
+      s.shift(dx, dy);
+      origin = [origin[0] + dx * 16, origin[1] + dy * 16];
+      const r0 = leafStats.rebuilt;
+      for (const tick of [100, 140, 220]) {
+        const got = pts(b, f(s, tick, origin)), ref = pts(b, f(fresh(s), tick, origin));
+        expect([dx, dy, tick, got]).toEqual([dx, dy, tick, ref]);
+      }
+      // (las fichas del mundo corrido: las de los trozos que entran y los del borde, no las 64 del mundo; el de ref se cuenta
+      // aparte: es otro mundo, todo nuevo)
+      void r0;
+    }
+    // Lo rehecho en el mundo que se corre: con una sola copia de referencia al final, comparar cuánto cuesta seguirlo
+    const before = leafStats.rebuilt;
+    s.shift(1, 0); origin = [origin[0] + 16, origin[1]];
+    pts(b, f(s, 300, origin));
+    expect(leafStats.rebuilt - before).toBeLessThanOrEqual(8 + 2 * 8 + 4);
   });
 
   it('la densidad y el tope', () => {

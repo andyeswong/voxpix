@@ -5,7 +5,7 @@
 import { FX_STRIDE, innerGapFor, MAX_RAMPS, MAX_TONES, rampMaterial, rampOf, rgbOf, type FxSource, type Palette } from '../core';
 import type { Baked } from './bake';
 import { secIdx, sectionAt, sectionBorderAt, type SectionLayer } from './section';
-import { CHUNK, type StaticVoxels } from './state';
+import { CHUNK, shiftGrid, type StaticVoxels } from './state';
 import { hash30, HASH_ONE } from '../worldgen/noise';
 import { rateTicks, viewOffset, type ClimateTable, type LeafFall, type WeatherFrame } from './climate';
 
@@ -180,12 +180,24 @@ function leafTable(p: Palette): { canopy: Uint8Array; rgb: Uint8Array; any: bool
 // momento de ella, con lo que no cambia en su vuelta; se rehace al cambiar de ventana o de semilla, origen, giro o densidad)
 interface LeafCand { epoch: number; key: string; n: number; li: Int32Array; lap: Float64Array; lx: Float64Array; ly: Float64Array; u: Float64Array; h1: Int32Array; v0: Int32Array }
 interface CanopyChunk { ver: number; cols: Int32Array; zb: Int16Array; floor: Int16Array; ph: Float64Array; r0: Float64Array; key: [number, number, number]; cand: LeafCand | null }
-const canopyChunks = new WeakMap<StaticVoxels, { recs: Array<CanopyChunk | null>; tab: Uint8Array }>();
+// (shifted: el corrimiento de s con que están las fichas: si la ventana se corrió, se corren con ella como sus versiones y sus
+// índices de columna se rehacen; lo que entra, sin ficha. Antes se rehacían todas tras cada corrimiento)
+const canopyChunks = new WeakMap<StaticVoxels, { recs: Array<CanopyChunk | null>; tab: Uint8Array; shifted: [number, number] }>();
+function followShift(s: StaticVoxels, m: { recs: Array<CanopyChunk | null>; shifted: [number, number] }): void {
+  const dx = s.shiftedChunks[0] - m.shifted[0], dy = s.shiftedChunks[1] - m.shifted[1];
+  if (!dx && !dy) return;
+  m.shifted = [s.shiftedChunks[0], s.shiftedChunks[1]];
+  const C = Math.ceil(s.width / CHUNK), R = Math.ceil(s.depth / CHUNK), D = dx * CHUNK + dy * CHUNK * s.width;
+  shiftGrid(m.recs as unknown as Parameters<typeof shiftGrid>[0], C, R, 1, dx, dy, null);
+  for (const r of m.recs) if (r) { for (let i = 0; i < r.cols.length; i++) r.cols[i] = r.cols[i]! - D; r.key = [NaN, NaN, NaN]; r.cand = null; }
+}
 function canopyChunk(s: StaticVoxels, tab: Uint8Array, c: number): CanopyChunk {
   let m = canopyChunks.get(s);
-  if (!m || m.tab !== tab) canopyChunks.set(s, (m = { recs: new Array<CanopyChunk | null>(s.versions.length).fill(null), tab }));
+  if (!m || m.tab !== tab) canopyChunks.set(s, (m = { recs: new Array<CanopyChunk | null>(s.versions.length).fill(null), tab, shifted: [s.shiftedChunks[0], s.shiftedChunks[1]] }));
+  else followShift(s, m);
   let r = m.recs[c];
   if (r && r.ver === s.versions[c]) return r;
+  leafStats.rebuilt++;
   const cols = Math.ceil(s.width / CHUNK), X = (c % cols) * CHUNK, Y = Math.floor(c / cols) * CHUNK, got: number[] = [], zbs: number[] = [];
   const floor = new Int16Array(CHUNK * CHUNK).fill(s.zMin - 1);
   for (let y = Y; y < Math.min(Y + CHUNK, s.depth); y++) for (let x = X; x < Math.min(X + CHUNK, s.width); x++) {
@@ -247,7 +259,7 @@ function leafCandidates(rec: CanopyChunk, epoch: number, key: string, sw: number
 
 // (para medir: lo acumulado de las llamadas que generan hojas: cuántas, trozos con copa y columnas recorridos, hojas que
 // salen y milisegundos)
-export const leafStats = { calls: 0, chunks: 0, columns: 0, leaves: 0, ms: 0 };
+export const leafStats = { calls: 0, chunks: 0, columns: 0, leaves: 0, ms: 0, rebuilt: 0 };
 function leafFall(b: Baked, o: View, f: WeatherFrame, tick: number, Kx: number, Ky: number, lf: LeafFall, out: Points): void {
   const s = f.solid ?? b.source, tab = leafTable(s.palette);
   if (!tab.any) return;
@@ -262,7 +274,9 @@ function leafFall(b: Baked, o: View, f: WeatherFrame, tick: number, Kx: number, 
   const toWorld = (x: number, y: number): [number, number] => turned ? [Math.floor(ax + (Math.floor(x) + 0.5) * bx + (Math.floor(y) + 0.5) * cx_), Math.floor(ay + (Math.floor(x) + 0.5) * by + (Math.floor(y) + 0.5) * cy_)] : [Math.floor(x), Math.floor(y)];
   // Se ve un punto si su vóxel está vacío y no ha llegado al suelo de su columna (lo primero que no es copa ni aire, bajando
   // desde lo más alto). (Sin crear nada por punto: la columna con cuentas sueltas, y el trozo de la lista ya guardada)
-  const recs = canopyChunks.get(s)?.tab === tab.canopy ? canopyChunks.get(s)!.recs : null, vers = s.versions;
+  const m0 = canopyChunks.get(s);
+  if (m0) followShift(s, m0);
+  const recs = m0?.tab === tab.canopy ? m0.recs : null, vers = s.versions;
   const seen = (x: number, y: number, z: number): boolean => {
     let gx = Math.floor(x), gy = Math.floor(y);
     if (turned) { const px = gx + 0.5, py = gy + 0.5; gx = Math.floor(ax + px * bx + py * cx_); gy = Math.floor(ay + px * by + py * cy_); }
