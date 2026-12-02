@@ -12,7 +12,10 @@
 //   ?agua=1: el agua del mundo (el material 'agua' del set) como WaterLayer (movable, sin cargar, LiveWindow.setWater): sin
 //   escribirla en la rejilla (skip), cargada por trozo en onLoad (regionWater) y guardada en onUnload. ?pisar=N: cada N
 //   cuadros, un pisotón en el agua más cercana al personaje (hasta 64 vóxeles). ?aguacheck=N: cada N cuadros, la textura del
-//   fondo del agua de la GPU leída contra la vista (celdas distintas). Deja en __viva.agua lo que cuesta
+//   fondo del agua de la GPU leída contra la vista (celdas distintas). Deja en __viva.agua lo que cuesta. ?cpugpu=N: cada N
+//   cuadros, el color del cuadro de la GPU contra el de la CPU (frame2DParts) del mismo estado, andando con la ventana que se
+//   corre de verdad (píxeles con algún canal a más de 2, y en cuántos de esos hay agua). ?hielo=M: hielo con esa mezcla.
+//   ?mar=N: el nivel del mar del mundo (5; con 7, mucho más agua)
 import { Model, type ModelFile } from '@core/index';
 import { createCompositor } from '../../../src/view/compositor';
 import { FrameBudget, wrapJob } from '../../../src/view/budget';
@@ -28,7 +31,7 @@ import { BlockSet, type VoxsetFile } from '../../../src/world/blocks';
 import type { RegionSpec } from '../../../src/world/regiongen';
 import type { ViewJob, RectOut } from '../../../src/world/bake';
 import maiaFile from '../../../models/maia/maia.json';
-import type { Frame2DOptions } from '../../../src/world/frame2d';
+import { frame2DParts, type Frame2DOptions } from '../../../src/world/frame2d';
 import { SectionPainter, sectionAround, crossWindow } from '../../../src/world/section';
 import { AgentHost, installAgent } from '../../../src/agent/agent';
 import * as bakeMod from '../../../src/world/bake';
@@ -40,6 +43,7 @@ void (async () => {
   const boot: Record<string, number> = { script: Math.round(performance.now()) };
   const VW = 384, VH = 216, B = 8;
   const q = new URLSearchParams(location.search);
+  const CPUGPU = Number(q.get('cpugpu') ?? 0), HIELO = q.get('hielo') === null ? null : Number(q.get('hielo'));
   const AGUA = q.get('agua') === '1', PISAR = Number(q.get('pisar') ?? 0), AGUACHECK = Number(q.get('aguacheck') ?? 0);
   // ?foco=N: el agua solo se simula a N vóxeles o menos del personaje (WaterLayer.setFocus); ?pisar=orilla: un pisotón al
   // entrar en el agua (al pasar de seco a mojado), el ritmo de un juego, en vez de cada N cuadros
@@ -76,7 +80,7 @@ void (async () => {
   const baseSet = ext ? BlockSet.fromJSON(ext.voxset) : SET;
   const set = !MECE ? baseSet : BlockSet.fromJSON((() => { const j = structuredClone(baseSet.toJSON()); for (const r of j.palette.ramps) { if (r.name === 'hojas') r.props = { ...r.props, sway: 2, anchor: 'self' }; if (r.name === 'flor' || r.name === 'hierba') r.props = { ...r.props, sway: 2, anchor: 'root', reach: 0 }; } return j; })());
   boot.bloques = Math.round(performance.now());
-  const spec0 = { ...SPEC, height: 12, surface: { base: 6, amplitude: 2, scale: 9 }, seaLevel: 5, veins: (SPEC.veins ?? []).map((v) => ({ ...v, z: [1, 4] as [number, number] })), caves: { ...SPEC.caves!, z: [1, 4] as [number, number] } };
+  const spec0 = { ...SPEC, height: 12, surface: { base: 6, amplitude: 2, scale: 9 }, seaLevel: Number(q.get('mar') ?? 5), veins: (SPEC.veins ?? []).map((v) => ({ ...v, z: [1, 4] as [number, number] })), caves: { ...SPEC.caves!, z: [1, 4] as [number, number] } };
   const t0 = performance.now();
   const spec = ext ? ext.spec : spec0;
   const CENTER: [number, number] = ext?.center ?? [0, 0];
@@ -416,8 +420,27 @@ void (async () => {
       const tick = Math.round((now - start) * 0.06);
       o.weather = { weather: meteo, tick, origin: [win.tx0 * T, win.ty0 * T], camera: win.view.camera, sway: CLIMA.has('viento') ? 1 : 0, waves: CLIMA.has('agua') ? 1 : 0, fall: CLIMA.has('cae') ? { max: 600 } : null, solid: win.store, cover: CLIMA.has('suelo'), ...(q.get('ritmo') ? { rate: { tables: Number(q.get('ritmo')!.split(',')[0]), fall: Number(q.get('ritmo')!.split(',')[1]) } } : {}), sunlight: CLIMA.has('sol') ? daySun(0.4) : null };
     }
+    if (HIELO !== null) o.ice = { mix: HIELO, reach: 12 };
     compositor.frame(win.view.frame(), win.baked, o);
     const t4b = performance.now();
+    if (CPUGPU && water && frameNo % CPUGPU === 0 && frames.length > 60) {
+      const gpu = (compositor as unknown as { gpu: { read(s: unknown, b: unknown, o: unknown, w: string): Uint8Array } | null }).gpu;
+      if (gpu) {
+        const rs = win.view.frame(), g = gpu.read(rs, win.baked, o, 'color'), c = frame2DParts(rs, win.baked, o).view;
+        const wv = win.view.water as unknown as { gw: number; sim: { depth: Float32Array } } | null;
+        let n = 0, w = 0;
+        for (let i = 0; i < o.vw * o.vh; i++) {
+          if (!(Math.abs(c[i * 4]! - g[i * 4]!) > 2 || Math.abs(c[i * 4 + 1]! - g[i * 4 + 1]!) > 2 || Math.abs(c[i * 4 + 2]! - g[i * 4 + 2]!) > 2)) continue;
+          n++;
+          // (¿hay agua en esa columna de la vista? la celda de la rejilla de la vista más cercana en x, cualquier fila)
+          if (wv) { const gx = Math.floor((o.vx + (i % o.vw)) / 2); for (let gy = 0; gy < wv.sim.depth.length / wv.gw; gy++) if (wv.sim.depth[gy * wv.gw + gx]! > 0.04) { w++; break; } }
+        }
+        // (y cuántos píxeles cambia el hielo en la CPU: que se ve agua helada en lo que se compara)
+        let ice = 0;
+        if (o.ice) { const c0 = frame2DParts(rs, win.baked, { ...o, ice: null }).view; for (let i = 0; i < o.vw * o.vh; i++) if (c0[i * 4] !== c[i * 4] || c0[i * 4 + 1] !== c[i * 4 + 1] || c0[i * 4 + 2] !== c[i * 4 + 2]) ice++; }
+        cpugpu.push({ cuadro: frameNo, distintos: n, agua: w, corrimientos: shifts, hielo: ice });
+      }
+    }
     if (water && frames.length > 60) {
       agua.copia.push((win.view.water as unknown as { visited?: number } | null)?.visited ?? 0);
       // ?aguacheck=N: la textura del fondo del agua de la GPU contra la vista (lo que acaba de pintar)
@@ -557,7 +580,7 @@ void (async () => {
         pasoMs: { p50: pq(agua.pasoMs, 0.5), p95: pq(agua.pasoMs, 0.95), max: pq(agua.pasoMs, 1) },
         activas: { p50: pq(agua.activas, 0.5), p95: pq(agua.activas, 0.95), max: pq(agua.activas, 1) },
         copia: { p50: pq(agua.copia, 0.5), p95: pq(agua.copia, 0.95), max: pq(agua.copia, 1) },
-        gpu: compositor.waterStats(), pisotones: agua.pisotones, checks: agua.checks, malas: agua.malas, primeraMala: agua.primeraMala,
+        gpu: compositor.waterStats(), cpugpu, pisotones: agua.pisotones, checks: agua.checks, malas: agua.malas, primeraMala: agua.primeraMala,
         volumen: Math.round(water.sim.totalVolume()), celdas: water.gw * water.gh, guardados: aguaSaved.size,
       } : null,
       queueMs: { p50: pq(queueMs, 0.5), p95: pq(queueMs, 0.95), max: pq(queueMs, 1) }, queuedMax: Math.max(...lag), queuedP50: pq(lag, 0.5),
@@ -608,6 +631,7 @@ void (async () => {
     win.state.step();
     if (water && frames.length > 60) { agua.pasoMs.push(performance.now() - a0); agua.activas.push(water.sim.activeCount); }
   }
+  const cpugpu: Array<{ cuadro: number; distintos: number; agua: number; corrimientos: number; hielo: number }> = [];
   const agua = { mojado: false, pasoMs: [] as number[], activas: [] as number[], copia: [] as number[], pisotones: 0, checks: 0, malas: 0, primeraMala: null as null | string };
   boot.antesDelPrimerRaf = Math.round(performance.now());
   requestAnimationFrame(loop);
