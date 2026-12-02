@@ -19,7 +19,7 @@ import type { GeneratedRegion } from './regiongen';
 import { cloudShade, sunQ } from './sunlight';
 import { waveSlope } from './waves';
 import { climateCell } from './climate';
-import { seenThrough, isIce, type WaterLook } from './waterlook';
+import { seenThrough, isIce, shoreDist2, type WaterLook } from './waterlook';
 import { windowContains, type SectionWindow } from './section';
 
 const CELL = 2;                                   // vóxeles por celda del simulador
@@ -882,6 +882,8 @@ export function drawWater(w: WaterGrid, b: Baked, view: Uint8ClampedArray, depth
       if (sp > 0.02) { spec += sp; sr += l.c[0] * sp; sg += l.c[1] * sp; sb += l.c[2] * sp; }
     }
     const shift = Math.max(-2, Math.min(2, Math.round(sx * 5)));        // las ondas desplazan el fondo y el reflejo
+    // El hielo (waterlook.ts): la distancia de la celda a la orilla, una vez por celda
+    const shoreD2 = look?.ice && w.basin[i] ? shoreDist2(gw, gh, (j) => !!sim.solid[j] || sim.depth[j]! < WATER_SHOW || !w.basin[j], gx, gy, look.ice.r) : -1;
     for (let sy = sy0; sy < sy1; sy++) {
       const ty = sy - vy;
       if (ty < 0 || ty >= vh) continue;
@@ -894,11 +896,11 @@ export function drawWater(w: WaterGrid, b: Baked, view: Uint8ClampedArray, depth
         const o = t * 4, q = t * 3;
         // El hielo (waterlook.ts): opaco, sin reflejo, con la luz y el brillo de la superficie
         const bq = BAYER[(px & 3) + ((sy & 3) << 2)]!;
-        if (look?.ice && w.basin[i] && isIce(look.ice, d, bq)) {
-          const ic = spec > 0.35 ? white : look.ice.colors[bq >= 12 ? 1 : 0];
+        if (shoreD2 >= 0 && isIce(look!.ice!, shoreD2, bq)) {
+          const ic = spec > 0.35 ? white : look!.ice!.colors[bq >= 12 ? 1 : 0];
           view[o] = ic[0]; view[o + 1] = ic[1]; view[o + 2] = ic[2]; view[o + 3] = 255;
           depthBuf[t] = depthHere;
-          if (srcSun) look.sun!.amount[t] = sunHere;
+          if (srcSun) look!.sun!.amount[t] = sunHere;
           if (total) { total[q] = lr + sr; total[q + 1] = lg + sg; total[q + 2] = lb + sb; }
           continue;
         }

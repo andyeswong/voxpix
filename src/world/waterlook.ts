@@ -13,20 +13,40 @@ export interface WaterLook {
 }
 
 // EL HIELO: una capa de vista sobre el agua en reposo (la de cuenca, WaterLayer.basin), sin tocar el agua del simulador. Cuaja
-// primero lo poco hondo (la orilla): con mezcla mix, un píxel es hielo si la profundidad de su celda, en 1/64 de vóxel, más su
-// trama (Bayer de 4 x 4, menos de un vóxel) queda por debajo de mix * depth vóxeles. Con mix 1, todo lo de menos de depth
-// (4 por defecto). Opaco, de dos colores (el segundo, en 1 de cada 4 píxeles de la trama), con la luz de la superficie y su
-// brillo; sin reflejo ni transparencia. La cuenta, en enteros: igual en la CPU (drawWater) y la GPU (FRAG_WATER)
-export interface IceOptions { mix: number; depth?: number; colors?: readonly [readonly [number, number, number], readonly [number, number, number]] }
-export interface IceLook { k: number; colors: readonly [readonly [number, number, number], readonly [number, number, number]] }
+// desde la orilla: con mezcla mix, un píxel de una celda de cuenca es hielo si alguna celda de orilla (pared, seca o con agua
+// que no es de cuenca) está a menos de mix * reach + 1 vóxeles (de centro a centro; la celda pegada a la orilla está a 2), con
+// una trama (Bayer de 4 x 4, menos de un vóxel) en el frente. Subiendo mix, el frente avanza hacia dentro; con mix 1, reach
+// vóxeles desde la orilla (8 por defecto). Opaco, de dos colores (el segundo, en 1 de cada 4 píxeles de la trama), con la luz
+// de la superficie y su brillo; sin reflejo ni transparencia. La cuenta, en enteros: igual en la CPU (drawWater) y la GPU
+// (FRAG_WATER)
+export interface IceOptions { mix: number; reach?: number; colors?: readonly [readonly [number, number, number], readonly [number, number, number]] }
+// t: mix * reach en 1/256 de vóxel; r: hasta cuántas celdas se busca la orilla
+export interface IceLook { t: number; r: number; colors: readonly [readonly [number, number, number], readonly [number, number, number]] }
 export const ICE_COLORS = [[188, 214, 228], [232, 242, 248]] as const;
-// k: el umbral (round(mix * 256) * depth) con el que se compara floor(d * 64) * 4 + bayer * 16; 0: sin hielo
+export const ICE_REACH = 8, ICE_REACH_MAX = 32;
 export function iceLook(o: IceOptions | null | undefined): IceLook | null {
   if (!o) return null;
-  const k = Math.max(0, Math.min(256, Math.round(o.mix * 256))) * Math.max(1, Math.min(16, Math.round(o.depth ?? 4)));
-  return k > 0 ? { k, colors: o.colors ?? ICE_COLORS } : null;
+  const t = Math.max(0, Math.min(256, Math.round(o.mix * 256))) * Math.max(1, Math.min(ICE_REACH_MAX, Math.round(o.reach ?? ICE_REACH)));
+  return t > 0 ? { t, r: Math.ceil((t / 256 + 1) / 2), colors: o.colors ?? ICE_COLORS } : null;
 }
-export const isIce = (ice: IceLook, d: number, bayer: number): boolean => Math.floor(d * 64) * 4 + bayer * 16 < ice.k;
+// La distancia al cuadrado (en vóxeles: 4 * celdas²) de la celda (gx, gy) a la celda de orilla más cercana a r celdas o menos
+// (las de fuera de la rejilla no cuentan); NO_SHORE si no hay
+export const NO_SHORE = 1 << 20;
+export function shoreDist2(gw: number, gh: number, shore: (j: number) => boolean, gx: number, gy: number, r: number): number {
+  let best = NO_SHORE;
+  for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+    const x = gx + dx, y = gy + dy;
+    if (x < 0 || y < 0 || x >= gw || y >= gh) continue;
+    const q = 4 * (dx * dx + dy * dy);
+    if (q < best && shore(y * gw + x)) best = q;
+  }
+  return best;
+}
+// ¿Es hielo un píxel con esa distancia a la orilla (shoreDist2) y ese valor de la trama (0..15)?
+export function isIce(ice: IceLook, dist2: number, bayer: number): boolean {
+  const lim = ice.t - bayer * 16 + 256;
+  return dist2 < NO_SHORE && lim > 0 && dist2 * 65536 < lim * lim;
+}
 
 // Cuánto tapa el agua lo que está `gap` más lejos que su superficie en el mismo píxel (0 nada, 1 todo): por la altura de
 // agua que tiene encima. En pasos de 1/64: la misma cuenta, exacta, en la CPU y la GPU

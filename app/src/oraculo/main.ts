@@ -579,14 +579,15 @@ SCENARIOS.push({ name: 'hojas que caen con sus colores y luz propia, sin luces',
 SCENARIOS.push({ name: 'hojas que caen con corte', theme: 'medieval', veg: true, pos: [184, 180], ticks: 97, clima: otono(), section: { width: 16, painter: true, z: 3 } });
 SCENARIOS.push({ name: 'hojas que caen con el tinte de la paleta', theme: 'medieval', veg: true, pos: [226, 180], ticks: 97, clima: otono({ leaves: { density: 1, colors: [[200, 70, 30], [230, 140, 40]] } }), tinte: { mix: 0.8, only: /hojas/ } });
 SCENARIOS.push({ name: 'hojas que caen, la ventana corrida y vuelta', theme: 'medieval', veg: true, pos: [226, 180], ticks: 97, shift: 'vuelta', clima: otono() });
-// El hielo sobre el agua en reposo (Frame2DOptions.ice): en el lago con pisotones (lo que se mueve también es cuenca), en los 4
+// El hielo sobre el agua en reposo (Frame2DOptions.ice), desde la orilla: en el lago con pisotones (lo que se mueve también es cuenca), en los 4
 // giros, con el rizado, con el sol, con nieve y bajo el cielo, sin luces, con corte, en un mundo alto y con la ventana corrida
 for (const q of [0, 1, 2, 3] as Quarter[]) SCENARIOS.push({ name: `hielo en el lago, giro ${q}`, theme: 'medieval', pos: [172, 170], quarter: q, ticks: 300, stompEvery: 42, hielo: { mix: 0.6 } });
-SCENARIOS.push({ name: 'hielo en el lago con el agua rizada', theme: 'medieval', veg: true, algas: true, pos: [172, 170], ticks: 200, stompEvery: 42, clima: { levels: { wind: [0.9, 0.35], gust: 0.6, rain: 0.8 }, frame: { waves: 1, fall: {} } }, hielo: { mix: 0.8, depth: 6, colors: [[170, 200, 220], [240, 248, 252]] } });
+SCENARIOS.push({ name: 'hielo en el lago con el agua rizada', theme: 'medieval', veg: true, algas: true, pos: [172, 170], ticks: 200, stompEvery: 42, clima: { levels: { wind: [0.9, 0.35], gust: 0.6, rain: 0.8 }, frame: { waves: 1, fall: {} } }, hielo: { mix: 0.8, reach: 6, colors: [[170, 200, 220], [240, 248, 252]] } });
 SCENARIOS.push({ name: 'hielo en el lago con nieve, sol y cielo', theme: 'medieval', cave: true, pos: [172, 170], ticks: 120, clima: { levels: { snow: 0.6, wind: [0.3, 0.1] }, frame: { fall: {}, cover: true, sunlight: { color: [1, 0.95, 0.85], intensity: 0.5 } }, snow: 0.7 }, hielo: { mix: 0.7 } });
-SCENARIOS.push({ name: 'hielo en el lago, sin luces', theme: 'medieval', pos: [172, 170], ticks: 120, lights: false, hielo: { mix: 1, depth: 16 } });
+SCENARIOS.push({ name: 'hielo en el lago, sin luces', theme: 'medieval', pos: [172, 170], ticks: 120, lights: false, hielo: { mix: 1, reach: 32 } });
 SCENARIOS.push({ name: 'hielo en el lago con corte', theme: 'medieval', pos: [172, 170], ticks: 120, section: { width: 64, painter: true, z: 1 }, hielo: { mix: 0.9 } });
-SCENARIOS.push({ name: 'hielo en el agua de un mundo alto', theme: 'medieval', ticks: 120, stompEvery: 40, highWater: {}, hielo: { mix: 0.7, depth: 8 } });
+SCENARIOS.push({ name: 'hielo en el agua de un mundo alto', theme: 'medieval', ticks: 120, stompEvery: 40, highWater: {}, hielo: { mix: 0.7, reach: 8 } });
+SCENARIOS.push({ name: 'hielo en el agua de un mundo alto, poco (bloques enteros: va por la orilla)', theme: 'medieval', quarter: 1, ticks: 120, highWater: {}, hielo: { mix: 0.3, reach: 6 } });
 SCENARIOS.push({ name: 'hielo en el lago, la ventana corrida y vuelta', theme: 'medieval', pos: [172, 170], ticks: 120, shift: 'vuelta', hielo: { mix: 0.6 } });
 SCENARIOS.push({ name: 'nieve con niebla sin luces', theme: 'medieval', cave: true, ticks: 64, lights: false, fog: true, clima: { levels: { snow: 1 }, frame: { fall: {}, cover: true }, snow: 0.7 } });
 SCENARIOS.push({ name: 'lluvia con fondo transparente', theme: 'medieval', cave: true, clearBg: true, ticks: 64, clima: { levels: { rain: 1, wind: [1, 0] }, frame: { fall: { max: 1000 }, cover: true }, wet: 1 } });

@@ -2113,17 +2113,20 @@ vóxeles que se repite, fijo en el mundo. Al girar el viento, las ondas cambian 
 
 ```ts
 frame2D(state, baked, { ...o, ice: { mix: 0.6 } });                       // 0..1; null o sin ice: el agua de siempre
-frame2D(state, baked, { ...o, ice: { mix: 1, depth: 6, colors: [[188, 214, 228], [232, 242, 248]] } });
+frame2D(state, baked, { ...o, ice: { mix: 1, reach: 12, colors: [[188, 214, 228], [232, 242, 248]] } });
 ```
 
 - Una capa de vista sobre el agua en reposo (la de cuenca, `WaterLayer.basin`): no cambia el agua del simulador, no se pisa ni
   frena nada. Lo mojado del suelo (agua que se empapa) no se hiela.
-- Cuaja primero lo poco hondo, la orilla: con mezcla `mix`, un píxel es hielo si la profundidad de su celda queda por debajo
-  de `mix * depth` vóxeles (`depth` 4 por defecto, de 1 a 16), con una trama de menos de un vóxel en el borde. Subiendo
-  `mix` poco a poco, el hielo avanza de la orilla hacia lo hondo. Con `mix` 1 y `depth` 16, todo.
+- Cuaja desde la orilla, sea cual sea la profundidad (en un mundo de bloques enteros el agua tiene la misma de orilla a orilla):
+  un píxel es hielo si hay una celda de orilla (pared, suelo seco o agua que no es de cuenca) a menos de `mix * reach + 1`
+  vóxeles, de centro a centro de celda, con una trama de menos de un vóxel en el frente. `reach` son los vóxeles desde la
+  orilla con `mix` 1 (8 por defecto, de 1 a 32). Subiendo `mix` poco a poco, el frente avanza hacia dentro.
 - Opaco: dos colores (el segundo en 1 de cada 4 píxeles de la trama), con la luz y el brillo de la superficie, sin reflejo
   ni transparencia (lo de debajo, las plantas de agua también, no se ve).
-- La cuenta va en enteros (`floor(d * 64) * 4 + bayer * 16 < round(mix * 256) * depth`), igual en la CPU y en la GPU.
+- La cuenta va en enteros (`waterlook.ts`, `shoreDist2` e `isIce`), igual en la CPU y en la GPU. Coste: cada píxel de agua de
+  cuenca busca la orilla hasta `ceil((mix * reach + 1) / 2)` celdas; con hielo, la GPU sube la profundidad del agua de ese
+  margen alrededor de la vista.
 
 ### El sol
 

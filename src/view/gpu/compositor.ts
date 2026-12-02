@@ -513,7 +513,8 @@ export class GpuCompositor {
       gl.uniform3fv(w.u.uTones, this.waterTones(state));
       gl.uniform1f(w.u.uGlow, state.water!.glow ?? 0);
       const ice = iceLook(o.ice);
-      gl.uniform1i(w.u.uIceK, ice?.k ?? 0);
+      gl.uniform1i(w.u.uIceT, ice?.t ?? 0);
+      gl.uniform1i(w.u.uIceR, ice?.r ?? 0);
       if (ice) gl.uniform3fv(w.u.uIceC, [...ice.colors[0], ...ice.colors[1]]);
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -1407,10 +1408,12 @@ export class GpuCompositor {
       subImage(gl, this.tWStatic!, 0, 0, wl.gw, wl.gh, gl.RGBA, gl.FLOAT, staticOf(), wl.gw, 4);
     }
     // Cada cuadro, solo las celdas que se ven: sus columnas (y una más a cada lado, por las vecinas) y las filas en que su
-    // agua puede caer en la vista (waterRows, las mismas que pinta el agua, con dos de margen por las vecinas)
-    const gx0 = Math.max(0, Math.floor(o.vx / 2) - 2), gx1 = Math.min(wl.gw - 1, Math.ceil((o.vx + o.vw) / 2) + 2);
+    // agua puede caer en la vista (waterRows, las mismas que pinta el agua, con dos de margen por las vecinas). Con hielo, el
+    // margen llega hasta donde se busca la orilla (iceLook.r)
+    const M = 2 + (iceLook(o.ice)?.r ?? 0);
+    const gx0 = Math.max(0, Math.floor(o.vx / 2) - M), gx1 = Math.min(wl.gw - 1, Math.ceil((o.vx + o.vw) / 2) + M);
     const [ry0, ry1] = waterRows(b.options.originY ?? 0, b.options.oblique?.y ?? 1, o.vy, o.vh, wl.gh, wl.zRange ?? [WATER_ZMIN, WATER_ZMAX]);
-    const gy0 = Math.max(0, ry0 - 2), gy1 = Math.min(wl.gh - 1, ry1 + 2);
+    const gy0 = Math.max(0, ry0 - M), gy1 = Math.min(wl.gh - 1, ry1 + M);
     if (gy0 > gy1) return true;
     const up = (x0: number, y0: number, x1: number, y1: number) => {
       x0 = Math.max(x0, gx0); y0 = Math.max(y0, gy0); x1 = Math.min(x1, gx1); y1 = Math.min(y1, gy1);
