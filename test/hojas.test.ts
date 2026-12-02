@@ -225,6 +225,23 @@ describe('hojas que caen', () => {
     for (const r of [...rows, ...cols]) expect(r).toBeGreaterThan(n / 8 / 2);
   });
 
+  it('el tope con una copa grande que cubre varios trozos: cuenta solo las columnas que dan al exterior', () => {
+    // (una copa de 64 x 64 sobre 4 x 4 trozos: las columnas del borde de cada trozo que caen dentro de ella no sueltan hojas)
+    const { s, b } = setup(0, true, false, false);
+    for (let y = 32; y < 96; y++) for (let x = 32; x < 96; x++) s.set(x, y, 11, material(2, 1));
+    const max = 8;
+    let n = 0, frames = 0;
+    for (let tick = 0; tick < 6000; tick += 17) { n += new Set(pts(b, { weather: W({}), tick, fall: leaves({ max }) }).map((p) => p.slice(0, 3).join())).size; frames++; }
+    console.log(`copa grande, tope ${max}: hojas por cuadro ${(n / frames).toFixed(2)}, aclarado ${leafStats.thin.toFixed(3)}`);
+    expect(n / frames).toBeGreaterThan(max * 0.4);
+    expect(n / frames).toBeLessThanOrEqual(max);
+    // (quitar la mitad de la copa que cae en los trozos 4 y 5: las columnas del borde del trozo 3 pasan a soltar hojas, y la
+    // cuenta lo sabe sin rehacer su ficha; lo mismo que un mundo recién hecho)
+    for (let y = 32; y < 96; y++) for (let x = 64; x < 96; x++) s.set(x, y, 11, 0);
+    const fresh = new StaticVoxels(s.palette, s.width, s.depth, s.zMin, s.zMax); fresh.importChunks(s.exportChunks());
+    for (let tick = 6000; tick < 7200; tick += 17) expect([tick, pts(b, { weather: W({}), tick, fall: leaves({ max }), solid: s })]).toEqual([tick, pts(b, { weather: W({}), tick, fall: leaves({ max }), solid: fresh })]);
+  });
+
   it('el tope con una vista que es parte del mundo: cuenta lo que cae en ella; y al cambiar el tope, lo mismo que un mundo nuevo', () => {
     const { b } = setup();
     const max = 6, part = (bb: Baked, tick: number, m: number) => {

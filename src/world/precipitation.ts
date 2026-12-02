@@ -193,7 +193,8 @@ function leafTable(p: Palette): LeafTable {
 // ahora; así, aclarar más o menos no las rehace mientras no baje de p / 4)
 interface LeafCand { epoch: number; key: string; p: number; n: number; g: Float64Array; li: Int32Array; lap: Float64Array; lx: Float64Array; ly: Float64Array; z0: Float64Array; u: Float64Array; h1: Int32Array; v0: Int32Array }
 // (zlo, zhi: lo más bajo de abajo de sus copas y lo más alto de arriba, para saber cuánto de él cae en la vista)
-interface CanopyChunk { ver: number; nv: [number, number, number, number]; cols: Int32Array; zb: Int16Array; out: Uint8Array; zlo: number; zhi: number; floor: Int16Array; ph: Float64Array; r0: Float64Array; key: [number, number, number]; cand: LeafCand | null }
+// (edges: cuántas de cols dan al exterior (out no 0): las que sueltan hojas; las del borde del trozo van en cols aunque no den)
+interface CanopyChunk { ver: number; nv: [number, number, number, number]; cols: Int32Array; zb: Int16Array; out: Uint8Array; edges: number; zlo: number; zhi: number; floor: Int16Array; ph: Float64Array; r0: Float64Array; key: [number, number, number]; cand: LeafCand | null }
 // (shifted: el corrimiento de s con que están las fichas: si la ventana se corrió, se corren con ella como sus versiones y sus
 // índices de columna se rehacen; lo que entra, sin ficha. Antes se rehacían todas tras cada corrimiento)
 const canopyChunks = new WeakMap<StaticVoxels, { recs: Array<CanopyChunk | null>; tab: Uint8Array; shifted: [number, number] }>();
@@ -226,7 +227,9 @@ function canopyChunk(s: StaticVoxels, tab: Uint8Array, c: number): CanopyChunk {
     // Cambió un vecino: solo puede cambiar hacia dónde dan al exterior las columnas del borde del trozo (que van en la lista
     // aunque no den, con out 0)
     leafStats.edges++;
-    for (let li = 0; li < r.cols.length; li++) { const c0 = r.cols[li]!, x = c0 % s.width, y = (c0 - x) / s.width; if (x === X || y === Y || x === X1 || y === Y1) r.out[li] = outOf(x, y); }
+    let e = 0;
+    for (let li = 0; li < r.cols.length; li++) { const c0 = r.cols[li]!, x = c0 % s.width, y = (c0 - x) / s.width; if (x === X || y === Y || x === X1 || y === Y1) r.out[li] = outOf(x, y); if (r.out[li]) e++; }
+    r.edges = e;
     r.nv = [n0, n1, n2, n3]; r.cand = null;
     return r;
   }
@@ -243,7 +246,7 @@ function canopyChunk(s: StaticVoxels, tab: Uint8Array, c: number): CanopyChunk {
     got.push(y * s.width + x); zbs.push(zb); outs.push(o); zlo = Math.min(zlo, zb); zhi = Math.max(zhi, h);
   }
   // (el suelo de cada columna, cuando se pide: floorAt)
-  r = { ver: V[c]!, nv: [n0, n1, n2, n3], cols: Int32Array.from(got), zb: Int16Array.from(zbs), out: Uint8Array.from(outs), zlo, zhi, floor: new Int16Array(CHUNK * CHUNK).fill(NO_FLOOR), ph: new Float64Array(got.length), r0: new Float64Array(got.length), key: [NaN, NaN, NaN], cand: null };
+  r = { ver: V[c]!, nv: [n0, n1, n2, n3], cols: Int32Array.from(got), zb: Int16Array.from(zbs), out: Uint8Array.from(outs), edges: outs.filter((o) => o).length, zlo, zhi, floor: new Int16Array(CHUNK * CHUNK).fill(NO_FLOOR), ph: new Float64Array(got.length), r0: new Float64Array(got.length), key: [NaN, NaN, NaN], cand: null };
   m.recs[c] = r;
   return r;
 }
@@ -406,7 +409,7 @@ function leafFall(b: Baked, o: View, f: WeatherFrame, tick: number, Kx: number, 
       const rec = canopyChunk(s, tab.canopy, ky * wcols + kx);
       if (!rec.cols.length || !inView(kx * CHUNK, ky * CHUNK, rec.zlo - fallZ, rec.zhi, qmx, qmy)) continue;
       list.push(ky * wcols + kx);
-      e += rec.cols.length * inView(kx * CHUNK, ky * CHUNK, rec.zlo, rec.zhi);
+      e += rec.edges * inView(kx * CHUNK, ky * CHUNK, rec.zlo, rec.zhi);
     }
     for (let ky = ky0; ky <= ky1; ky++) for (let kx = kx0; kx <= kx1; kx++) sv.push(vers[ky * wcols + kx]!);
     leafStats.lists++;
