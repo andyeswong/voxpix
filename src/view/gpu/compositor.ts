@@ -24,6 +24,7 @@ import { waveTile, waveAhead, WAVE_T, type WaveTile } from '../../world/waves';
 import { sunLook, type SunLook } from '../../world/sunlight';
 import { swayTable, swayCode, SWAY_FILL } from '../../world/sway';
 import { tintTable, shownCode, voxelAtKey } from '../../world/tint';
+import { iceLook } from '../../world/waterlook';
 import { climateTable, climateAhead, CLIMATE_W, type ClimateTable } from '../../world/climate';
 import type { RenderState, LightId } from '../../world/state';
 import type { WorldLight } from '../../world/build';
@@ -511,6 +512,9 @@ export class GpuCompositor {
       gl.uniform1f(w.u.uDPerT, f1 * f1 - f2 * f2);
       gl.uniform3fv(w.u.uTones, this.waterTones(state));
       gl.uniform1f(w.u.uGlow, state.water!.glow ?? 0);
+      const ice = iceLook(o.ice);
+      gl.uniform1i(w.u.uIceK, ice?.k ?? 0);
+      if (ice) gl.uniform3fv(w.u.uIceC, [...ice.colors[0], ...ice.colors[1]]);
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 

@@ -462,6 +462,8 @@ uniform ivec2 uWaveK;
 uniform vec3 uAmbient;
 uniform vec3 uTones[5];             // 0..255
 uniform float uGlow;                // luz mínima de la superficie (agua emisiva)
+uniform int uIceK;                  // el hielo (waterlook.ts, iceLook): su umbral (0: sin hielo) y sus dos colores (0..255)
+uniform vec3 uIceC[2];
 uniform int uNLights;
 ${LIGHT_TABLE}
 ${CLIMATE}
@@ -571,6 +573,15 @@ void main() {
     float ndh = max(0.0, dot(vec3(nx, ny, nz), h) / (nl * length(h)));
     float sp = pow(ndh, 160.0) * kk * 3.0;
     if (sp > 0.02) { spec += sp; sp3 += lightCol(i).rgb * sp; }
+  }
+  // El hielo (waterlook.ts, isIce): opaco, sin reflejo, con la luz y el brillo de la superficie
+  int bq = BAYER[(px & 3) + ((sy & 3) << 2)];
+  if (uIceK > 0 && basin && int(floor(d * 64.0)) * 4 + bq * 16 < uIceK) {
+    vec3 ic = spec > 0.35 ? uTones[4] : (bq >= 12 ? uIceC[1] : uIceC[0]);
+    oColor = vec4(ic / 255.0, 1.0);
+    oDepth = vec4(depthHere, 0.0, 0.0, 0.0);
+    if (uLights) oLight = vec4(lt + sp3, sunCode(sunS));
+    return;
   }
   int shift = int(clamp(jsRound(sx * 5.0), -2.0, 2.0));
   int vw = uViewSize.x;

@@ -14,6 +14,7 @@ import { waveTile } from './waves';
 import { sunLook, sunAmount, sunQ, type SunLook, type SunField } from './sunlight';
 import { swaySources, swayTable, aquaticMask, bareOf, SWAY_FILL } from './sway';
 import { tintTable, shownCode, voxelAtKey, tintPixel, type PaletteTint } from './tint';
+import { iceLook, type IceOptions } from './waterlook';
 import { sectionLayer, secIdx, sectionAt, windowBorderSpans, type SectionCut, type SectionLayer } from './section';
 
 export interface Frame2DOptions {
@@ -62,6 +63,8 @@ export interface Frame2DOptions {
   // El tinte de la paleta (tint.ts): por código de color que se ve, un color destino y una mezcla. Al componer, sin
   // rehornear; antes de la luz, la nieve y lo mojado. null o sin campo: el cuadro de siempre
   tint?: PaletteTint | null;
+  // El hielo sobre el agua en reposo (waterlook.ts, IceOptions): cuaja primero lo poco hondo, con mezcla 0..1. Solo vista
+  ice?: IceOptions | null;
 }
 
 // La capa de sección de unas opciones (o null), guardada por horneado: se rehace si cambia la caja o la imagen
@@ -566,7 +569,8 @@ export function frame2DParts(state: RenderState, b: Baked, o: Frame2DOptions): {
   }
 
   // El agua (tapa lo sumergido), los efectos y las gotas
-  state.water?.draw(b, view, depthBuf, total, vx, vy, vw, vh, ambient, o.time, state.lights, o.detail !== 'bajo', sec?.box ?? null, clear || waves || sun ? { clear, waves, sun: sunS ? { look: sun!, table: clim!, amount: sunS } : null } : null);
+  const ice = state.water ? iceLook(o.ice) : null;
+  state.water?.draw(b, view, depthBuf, total, vx, vy, vw, vh, ambient, o.time, state.lights, o.detail !== 'bajo', sec?.box ?? null, clear || waves || sun || ice ? { clear, waves, sun: sunS ? { look: sun!, table: clim!, amount: sunS } : null, ice } : null);
   if (state.effects) drawEffectsLayer(state.effects, b, view, depthBuf, total, vx, vy, vw, vh, sunS);
   const falling = fallSource(b, o, front);
   if (falling) drawEffects(falling, b, view, depthBuf, total, vx, vy, vw, vh);

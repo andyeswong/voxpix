@@ -22,6 +22,7 @@ import { Weather, type WeatherLevels } from '../../../src/world/weather';
 import { climateTable, type WeatherFrame } from '../../../src/world/climate';
 import { swaySources, aquaticMask } from '../../../src/world/sway';
 import { tintCode } from '../../../src/world/tint';
+import type { IceOptions } from '../../../src/world/waterlook';
 import { fallSource } from '../../../src/world/precipitation';
 import type { LeafFall, FallLook } from '../../../src/world/climate';
 import { WaterLayer } from '../../../src/world/water';
@@ -109,6 +110,7 @@ interface Scenario {
   // El tinte de la paleta (Frame2DOptions.tint): cada tono de las rampas (las que casan con only; si no, todas) a un color
   // fijo sacado de su código, con esa mezcla. pre: la GPU dibuja antes un cuadro sin tinte (enciende los códigos después)
   tinte?: { mix: number; only?: RegExp; pre?: boolean };
+  hielo?: IceOptions;     // el hielo sobre el agua en reposo (Frame2DOptions.ice)
   veg?: boolean;          // con vegetación (vegetate): follaje con luz horneada y dinámica, y sumergido en el lago
   glass?: boolean;        // con mamparas de vidrio (glaze) alrededor de la salida
   highlight?: (w: World) => [number, number, number, number, number, number];   // resaltar esa caja del mundo
@@ -577,6 +579,15 @@ SCENARIOS.push({ name: 'hojas que caen con sus colores y luz propia, sin luces',
 SCENARIOS.push({ name: 'hojas que caen con corte', theme: 'medieval', veg: true, pos: [184, 180], ticks: 97, clima: otono(), section: { width: 16, painter: true, z: 3 } });
 SCENARIOS.push({ name: 'hojas que caen con el tinte de la paleta', theme: 'medieval', veg: true, pos: [226, 180], ticks: 97, clima: otono({ leaves: { density: 1, colors: [[200, 70, 30], [230, 140, 40]] } }), tinte: { mix: 0.8, only: /hojas/ } });
 SCENARIOS.push({ name: 'hojas que caen, la ventana corrida y vuelta', theme: 'medieval', veg: true, pos: [226, 180], ticks: 97, shift: 'vuelta', clima: otono() });
+// El hielo sobre el agua en reposo (Frame2DOptions.ice): en el lago con pisotones (lo que se mueve también es cuenca), en los 4
+// giros, con el rizado, con el sol, con nieve y bajo el cielo, sin luces, con corte, en un mundo alto y con la ventana corrida
+for (const q of [0, 1, 2, 3] as Quarter[]) SCENARIOS.push({ name: `hielo en el lago, giro ${q}`, theme: 'medieval', pos: [172, 170], quarter: q, ticks: 300, stompEvery: 42, hielo: { mix: 0.6 } });
+SCENARIOS.push({ name: 'hielo en el lago con el agua rizada', theme: 'medieval', veg: true, algas: true, pos: [172, 170], ticks: 200, stompEvery: 42, clima: { levels: { wind: [0.9, 0.35], gust: 0.6, rain: 0.8 }, frame: { waves: 1, fall: {} } }, hielo: { mix: 0.8, depth: 6, colors: [[170, 200, 220], [240, 248, 252]] } });
+SCENARIOS.push({ name: 'hielo en el lago con nieve, sol y cielo', theme: 'medieval', cave: true, pos: [172, 170], ticks: 120, clima: { levels: { snow: 0.6, wind: [0.3, 0.1] }, frame: { fall: {}, cover: true, sunlight: { color: [1, 0.95, 0.85], intensity: 0.5 } }, snow: 0.7 }, hielo: { mix: 0.7 } });
+SCENARIOS.push({ name: 'hielo en el lago, sin luces', theme: 'medieval', pos: [172, 170], ticks: 120, lights: false, hielo: { mix: 1, depth: 16 } });
+SCENARIOS.push({ name: 'hielo en el lago con corte', theme: 'medieval', pos: [172, 170], ticks: 120, section: { width: 64, painter: true, z: 1 }, hielo: { mix: 0.9 } });
+SCENARIOS.push({ name: 'hielo en el agua de un mundo alto', theme: 'medieval', ticks: 120, stompEvery: 40, highWater: {}, hielo: { mix: 0.7, depth: 8 } });
+SCENARIOS.push({ name: 'hielo en el lago, la ventana corrida y vuelta', theme: 'medieval', pos: [172, 170], ticks: 120, shift: 'vuelta', hielo: { mix: 0.6 } });
 SCENARIOS.push({ name: 'nieve con niebla sin luces', theme: 'medieval', cave: true, ticks: 64, lights: false, fog: true, clima: { levels: { snow: 1 }, frame: { fall: {}, cover: true }, snow: 0.7 } });
 SCENARIOS.push({ name: 'lluvia con fondo transparente', theme: 'medieval', cave: true, clearBg: true, ticks: 64, clima: { levels: { rain: 1, wind: [1, 0] }, frame: { fall: { max: 1000 }, cover: true }, wet: 1 } });
 SCENARIOS.push({ name: 'lluvia con la ventana corrida y vuelta', theme: 'medieval', veg: true, cave: true, pos: [172, 170], ticks: 60, shift: 'vuelta', clima: { levels: { rain: 1, wind: [1, 0] }, frame: { fall: {}, cover: true }, wet: 1, snow: 0.4 } });
@@ -630,6 +641,7 @@ interface Result {
   climaPx?: number;        // con clima: píxeles de la CPU que el clima cambia
   tintPx?: number;         // con tinte: píxeles de color de la CPU que el tinte cambia
   leafPts?: number;        // con hojas que caen: puntos de lo que cae en el cuadro
+  icePx?: number;          // con hielo: píxeles de color de la CPU que el hielo cambia
   aquaPx?: number;         // con algas: píxeles de planta de agua en la vista, y de ellos los que difieren
   aquaDiffer?: number;
   waterPx?: number;        // con agua en un mundo alto: píxeles con un tono del agua en la CPU
@@ -810,6 +822,7 @@ async function run(): Promise<void> {
       if (sc.tinte.pre) gpu.read(view.frame(), b, o, 'color');
       o = { ...o, tint: { colors, mix: sc.tinte.mix } };
     }
+    if (sc.hielo) o = { ...o, ice: sc.hielo };
     if (sc.prepared && !prep) prep = gpu.prepareJob(b);
     if (prep) { let n = 0; while (!prep.run(-Infinity)) if (++n > 100000) throw new Error('la subida por partes no acaba'); }
     if (sc.warm) gpu.prewarm(b, o, sc.warm(state));
@@ -953,6 +966,13 @@ async function run(): Promise<void> {
       if (!r.pass && (r.climaPx ?? 100) >= 100 && r.share <= TOL_SHARE && !r.colorOff && !r.alphaOff && r.mulOff2 <= r0.mulOff2 + room && r.addOff2 <= r0.addOff2 + room) r.pass = true;
     }
     if (glErrors.length) { r.glErrors = glErrors; r.pass = false; }
+    // (un hielo que no se ve no prueba nada)
+    if (o.ice) {
+      const p1 = frame2DParts(rs, b, { ...o, ice: null }).view;
+      r.icePx = 0;
+      for (let i = 0; i < VW * VH; i++) if (p1[i * 4] !== parts.view[i * 4] || p1[i * 4 + 1] !== parts.view[i * 4 + 1] || p1[i * 4 + 2] !== parts.view[i * 4 + 2]) r.icePx++;
+      if (r.icePx < 100) r.pass = false;
+    }
     // (unas hojas que no se ven no prueban nada: cuántos puntos caen en la vista)
     if (o.weather?.fall?.leaves) { r.leafPts = fallSource(b, o, sectionFor(b, o))?.count ?? 0; if (r.leafPts < 4) r.pass = false; }
     // (un tinte que no cambia nada no prueba nada: los píxeles de color que cambia en la CPU)

@@ -19,7 +19,7 @@ import type { GeneratedRegion } from './regiongen';
 import { cloudShade, sunQ } from './sunlight';
 import { waveSlope } from './waves';
 import { climateCell } from './climate';
-import { seenThrough, type WaterLook } from './waterlook';
+import { seenThrough, isIce, type WaterLook } from './waterlook';
 import { windowContains, type SectionWindow } from './section';
 
 const CELL = 2;                                   // vóxeles por celda del simulador
@@ -892,6 +892,16 @@ export function drawWater(w: WaterGrid, b: Baked, view: Uint8ClampedArray, depth
         if (depthHere >= srcDepth[t]! - 0.3) continue;                // lo que hay delante (orilla, personaje) tapa el agua
         if (win && windowContains(win, px, sy)) continue;             // el agua de la caja, por la ventana del corte
         const o = t * 4, q = t * 3;
+        // El hielo (waterlook.ts): opaco, sin reflejo, con la luz y el brillo de la superficie
+        const bq = BAYER[(px & 3) + ((sy & 3) << 2)]!;
+        if (look?.ice && w.basin[i] && isIce(look.ice, d, bq)) {
+          const ic = spec > 0.35 ? white : look.ice.colors[bq >= 12 ? 1 : 0];
+          view[o] = ic[0]; view[o + 1] = ic[1]; view[o + 2] = ic[2]; view[o + 3] = 255;
+          depthBuf[t] = depthHere;
+          if (srcSun) look.sun!.amount[t] = sunHere;
+          if (total) { total[q] = lr + sr; total[q + 1] = lg + sg; total[q + 2] = lb + sb; }
+          continue;
+        }
         const tn = toneAt(px, sy);
         if (BAYER[(px & 3) + ((sy & 3) << 2)]! / 16 >= alphaFor(tn)) {
           // Se ve el fondo a través del agua: refractado, algo azulado y con las cáusticas

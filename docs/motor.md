@@ -2109,6 +2109,22 @@ fall: { leaves: { density: 1, max: 160, colors: [[200, 80, 20], [230, 160, 40]],
 anillos de la lluvia. Inclina la superficie (tono, brillo, reflejo y refracción); el simulador no cambia. Es un dibujo de 128
 vóxeles que se repite, fijo en el mundo. Al girar el viento, las ondas cambian de dirección a saltos pequeños.
 
+### Hielo sobre el agua
+
+```ts
+frame2D(state, baked, { ...o, ice: { mix: 0.6 } });                       // 0..1; null o sin ice: el agua de siempre
+frame2D(state, baked, { ...o, ice: { mix: 1, depth: 6, colors: [[188, 214, 228], [232, 242, 248]] } });
+```
+
+- Una capa de vista sobre el agua en reposo (la de cuenca, `WaterLayer.basin`): no cambia el agua del simulador, no se pisa ni
+  frena nada. Lo mojado del suelo (agua que se empapa) no se hiela.
+- Cuaja primero lo poco hondo, la orilla: con mezcla `mix`, un píxel es hielo si la profundidad de su celda queda por debajo
+  de `mix * depth` vóxeles (`depth` 4 por defecto, de 1 a 16), con una trama de menos de un vóxel en el borde. Subiendo
+  `mix` poco a poco, el hielo avanza de la orilla hacia lo hondo. Con `mix` 1 y `depth` 16, todo.
+- Opaco: dos colores (el segundo en 1 de cada 4 píxeles de la trama), con la luz y el brillo de la superficie, sin reflejo
+  ni transparencia (lo de debajo, las plantas de agua también, no se ve).
+- La cuenta va en enteros (`floor(d * 64) * 4 + bayer * 16 < round(mix * 256) * depth`), igual en la CPU y en la GPU.
+
 ### El sol
 
 ```ts
