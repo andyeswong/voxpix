@@ -1,5 +1,68 @@
 # Cambios
 
+## Notas de versión de trozos-z (de e6e839b a la rama estaciones)
+
+Las estaciones: el tinte de la paleta, las hojas que caen y el hielo. Todo es aspecto, por cuadro: no cambia ningún
+vóxel ni el agua simulada, no entra en la huella del clima y, sin pedirlo, el cuadro es el de siempre.
+
+### Antes de las estaciones (e6e839b a df61d39)
+- `019b94b`: la nieve que cuaja usa la trama por filas de la imagen, anclada al mundo (`CoverLook.row`): con
+  incline 0,5 salían rayas verticales y 0,25 de nieve cubría la mitad del suelo. Ahora cada 4 x 4 de suelo lleva
+  justo lo pedido, con cualquier incline y en los 4 giros.
+- `d22d79d`: con `outline: 'both'`, el contorno interior no toma nieve (se moja, sí): `CoverLook.gap` y `coverLine`
+  repiten la regla del render, en float32 en la CPU y la GPU.
+- `3791706`: `describe` del agente marca agua solo donde el render la enseña (`WATER_SHOW`, 0,04 vóxeles, una
+  constante exportada en vez de cinco literales).
+- `df61d39`: las cuencas del agua crecen con el nivel en reposo de cada celda, no con el del rebote: picar junto a un
+  lago lleno ya no vuelve cuenca toda la llanura (en una rejilla de 704 x 832, de 583.228 celdas nuevas y 133-150
+  ms a ocho agujeros y 0,3 ms).
+
+### El tinte de la paleta
+- `5a09631`: `Frame2DOptions.tint = { colors: Map<rampa * 16 + tono, [r, g, b]>, mix }`. El código es el del color
+  que se ve en el píxel (ya sombreado por el horneado); se tiñe antes de la luz, la nieve y lo mojado, con las mismas
+  cuentas en enteros en la CPU y la GPU. Sin rehornear: un juego lo cambia por cuadro (las estaciones).
+
+### Las hojas que caen
+- `WeatherFrame.fall.leaves = { density, max?, colors?, glow?, front? }` y `MaterialProps.canopy` (la rampa de una
+  copa). Son puntos de efectos como la lluvia: los pinta quien pinta los efectos, igual en la CPU y la GPU.
+- Cómo son (`f466c95`): de 2 x 2 píxeles (planas, 3 x 2), con los dos tonos más claros de la rampa de su copa si no
+  llevan `colors`; nacen por fuera del borde de las copas, nunca detrás; `front` (`LEAF_FRONT`, 4) las pinta esos
+  vóxeles más cerca de la cámara en el mismo píxel, por delante de la copa y el tronco de su árbol.
+- El tope (`9041f5c`, `e4d65c0`): se reparte por toda la vista; si caben más de `max`, se aclaran por igual (antes
+  se llenaba con los primeros trozos y el resto de la vista se quedaba sin ninguna).
+- Lo que cuestan: `08ffd20`, `7fe3471`, `592b634`, `64ca450`, `115a948`, `9ead762` y `3eb0150` las llevan de un
+  recorrido por casillas de la vista a uno por columnas del borde de las copas, con fichas por trozo que siguen a la
+  ventana viva, candidatas por ventanas de 0,5 s ancladas al mundo y un suelo por columna que se saca cuando se pide.
+  El coste va por candidata y por hoja, no por trozo (ver motor.md, "Hojas que caen"): la palanca es `max`.
+  `leafStats` cuenta llamadas, trozos, columnas, hojas, fichas rehechas, aclarado y milisegundos.
+
+### El hielo
+- `9d4b8d1`, `c049e39`: `Frame2DOptions.ice = { mix, reach?, colors? }`: el agua de cuenca se hiela desde la orilla
+  (una celda de pared, suelo seco o agua que no es cuenca) hasta `mix * reach` vóxeles (`reach` 8, de 1 a 32), con
+  una trama en el frente. Por profundidad no servía: el agua de bloques enteros tiene la misma de orilla a orilla.
+- `f1674cd`, `8c0fb71`, `284f012`, `cdc36f8`: un campo con la distancia exacta de cada celda a la orilla
+  (`shoreField`, Felzenszwalb; `iceField` en water.ts), que se rehace solo por recuadros de lo que cambió, con el
+  margen del alcance en uso, se corre con la ventana viva y no toma por orilla el agua que esconde el corte de la
+  vista. La GPU lo lee de una textura R32F que corre con un blit y a la que sube solo los recuadros rehechos.
+  `iceFieldStats` y `GpuCompositor.iceUploaded` lo cuentan.
+
+### Lo que cae, en la GPU
+- `cf8af7a`, `f42497d`, `6759e2f`: la lluvia, la nieve y las hojas van en un búfer propio que se proyecta y se sube
+  solo cuando cambian (`FxSource.serial`), en píxeles de la imagen horneada y corrido por la vista en el sombreador
+  (`uShift`): andar no lo vuelve a subir. Se sube con `bufferSubData`. `GpuCompositor.fxReused` y `fallUploads`.
+
+### Herramientas
+- `7ebac24`: `viva.html?cpugpu=N` compara el cuadro de la GPU con el de la CPU andando con la ventana viva de verdad;
+  `?hielo=M` y `?mar=N`. Andando con agua de verdad: 0 píxeles distintos en 588 comprobaciones sin hielo y en 528
+  con hielo.
+- `StaticVoxels.shiftedChunks`: cuánto se ha corrido la ventana, para quien guarda algo por trozo.
+
+### Lo que no cambia y lo que cuesta
+- Oráculo (-Gpu): las 283 escenas de df61d39 salen iguales byte a byte en CPU y GPU; 33 nuevas de tinte, hojas y
+  hielo, 316 de 316.
+- En un juego, a 6x andando: el invierno (hielo con `reach` 8) queda a unos +5 cuadros de más de 25 ms sobre la
+  base; el otoño con hojas (densidad 1, `max` 50), a +7,2 ±2,7. Andar ya cuesta lo mismo que estar quieto.
+
 ## Notas de versión de trozos-z (de 860a60a a e6e839b)
 
 ### Las plantas de agua con el oleaje
