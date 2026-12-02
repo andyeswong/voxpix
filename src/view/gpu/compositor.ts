@@ -557,7 +557,7 @@ export class GpuCompositor {
     up = performance.now();
     const falling = fallSource(b, o, sec);
     const fx = state.effects ? this.projectFx(state.effects.sources, b, o) : { n: 0, emissive: false };
-    const fall = falling ? this.projectFall(falling, b, o) : { n: 0, emissive: false };
+    const fall = falling ? this.projectFall(falling, b) : { n: 0, emissive: false };
     this.parts.fx = performance.now() - up;
     if (fx.n || fall.n) {
       const p = this.fx;
@@ -571,8 +571,8 @@ export class GpuCompositor {
         if (pass === 1 && !(o.lights && (fx.emissive || fall.emissive))) break;
         gl.drawBuffers(pass ? [gl.NONE, gl.COLOR_ATTACHMENT1] : [gl.COLOR_ATTACHMENT0, gl.NONE]);
         gl.uniform1i(p.u.uPass, pass);
-        if (fx.n) { gl.bindVertexArray(this.fxVao); gl.drawArrays(gl.POINTS, 0, fx.n); }
-        if (fall.n) { gl.bindVertexArray(this.fallVao); gl.drawArrays(gl.POINTS, 0, fall.n); }
+        if (fx.n) { gl.uniform2f(p.u.uShift, 0, 0); gl.bindVertexArray(this.fxVao); gl.drawArrays(gl.POINTS, 0, fx.n); }
+        if (fall.n) { gl.uniform2f(p.u.uShift, o.vx, o.vy); gl.bindVertexArray(this.fallVao); gl.drawArrays(gl.POINTS, 0, fall.n); }
       }
       gl.bindVertexArray(this.vao);
     }
@@ -1507,7 +1507,7 @@ export class GpuCompositor {
   // Los puntos de los efectos, proyectados en la CPU (como las gotas: así la GPU pinta los mismos píxeles)
   private fxAt = new Float64Array(0);
   fxReused = 0;                        // (para medir) cuadros en que lo que cae no se volvió a proyectar ni a subir
-  private fallLast: { src: FxSource; serial: number; b: Baked; vx: number; vy: number; vw: number; vh: number; n: number; emissive: boolean } | null = null;
+  private fallLast: { src: FxSource; serial: number; b: Baked; n: number; emissive: boolean } | null = null;
   // Los efectos de este cuadro, a su búfer (cada cuadro)
   private projectFx(sources: readonly FxSource[], b: Baked, o: Frame2DOptions): { n: number; emissive: boolean } {
     const r = this.projectPoints(sources, b, o, this.fxData);
@@ -1515,21 +1515,24 @@ export class GpuCompositor {
     if (r.n) { this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.fxBuf); this.gl.bufferData(this.gl.ARRAY_BUFFER, r.data.subarray(0, r.n * 8), this.gl.DYNAMIC_DRAW); }
     return { n: r.n, emissive: r.emissive };
   }
-  // Lo que cae, a su búfer: solo si cambió (su serial), la vista o el horneado; si no, lo que ya está subido
-  private projectFall(src: FxSource, b: Baked, o: Frame2DOptions): { n: number; emissive: boolean } {
+  // Lo que cae, a su búfer, en píxeles de la imagen horneada (la vista se resta al pintar, uShift): solo si cambió (su serial)
+  // o el horneado; andar no lo vuelve a proyectar ni a subir. No se recorta en la CPU: lo de fuera de la vista lo recorta la GPU
+  // (son puntos de un píxel)
+  private projectFall(src: FxSource, b: Baked): { n: number; emissive: boolean } {
     const L = this.fallLast;
-    if (src.serial !== undefined && L && L.src === src && L.serial === src.serial && L.b === b && L.vx === o.vx && L.vy === o.vy && L.vw === o.vw && L.vh === o.vh) {
+    if (src.serial !== undefined && L && L.src === src && L.serial === src.serial && L.b === b) {
       this.fxReused++;
       return { n: L.n, emissive: L.emissive };
     }
-    const r = this.projectPoints([src], b, o, this.fallData);
+    const r = this.projectPoints([src], b, null, this.fallData);
     this.fallData = r.data;
     if (r.n) { this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.fallBuf); this.gl.bufferData(this.gl.ARRAY_BUFFER, r.data.subarray(0, r.n * 8), this.gl.DYNAMIC_DRAW); }
-    this.fallLast = src.serial !== undefined ? { src, serial: src.serial, b, vx: o.vx, vy: o.vy, vw: o.vw, vh: o.vh, n: r.n, emissive: r.emissive } : null;
+    this.fallLast = src.serial !== undefined ? { src, serial: src.serial, b, n: r.n, emissive: r.emissive } : null;
     return { n: r.n, emissive: r.emissive };
   }
-  // Los puntos de unas fuentes, proyectados a la vista (8 floats por punto en data, que crece si hace falta)
-  private projectPoints(sources: readonly FxSource[], b: Baked, o: Frame2DOptions, data: Float32Array<ArrayBuffer>): { n: number; emissive: boolean; data: Float32Array<ArrayBuffer> } {
+  // Los puntos de unas fuentes, proyectados a la vista (o, sin vista, a la imagen horneada, sin recortar) (8 floats por punto en
+  // data, que crece si hace falta)
+  private projectPoints(sources: readonly FxSource[], b: Baked, o: Frame2DOptions | null, data: Float32Array<ArrayBuffer>): { n: number; emissive: boolean; data: Float32Array<ArrayBuffer> } {
     let total = 0, emissive = false;
     for (const s of sources) total += s.count;
     if (!total) return { n: 0, emissive, data };
@@ -1544,10 +1547,10 @@ export class GpuCompositor {
       for (let k = 0; k < s.count; k++) {
         const q = k * FX_STRIDE;
         const sx = at[k * 3]!, sy = at[k * 3 + 1]!, depth = at[k * 3 + 2]!;
-        const tx = Math.floor(sx) - o.vx, ty0 = Math.floor(sy) - o.vy, px = d[q + 6]!, len = d[q + 8]!;
+        const tx = Math.floor(sx) - (o?.vx ?? 0), ty0 = Math.floor(sy) - (o?.vy ?? 0), px = d[q + 6]!, len = d[q + 8]!;
         for (let st = 0; st < len; st++) {
           const ty = ty0 - st;
-          if (tx + px <= 0 || ty + px <= 0 || tx >= o.vw || ty >= o.vh) continue;
+          if (o && (tx + px <= 0 || ty + px <= 0 || tx >= o.vw || ty >= o.vh)) continue;
           if (out.length < (n + 1) * 8) { const grown = new Float32Array(out.length * 2); grown.set(out); out = grown; }
           const w = n * 8;
           out[w] = tx; out[w + 1] = ty; out[w + 2] = depth;

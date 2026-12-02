@@ -642,6 +642,8 @@ interface Result {
   climaPx?: number;        // con clima: píxeles de la CPU que el clima cambia
   tintPx?: number;         // con tinte: píxeles de color de la CPU que el tinte cambia
   leafPts?: number;        // con hojas que caen: puntos de lo que cae en el cuadro
+  fallShift?: number;      // con lo que cae: píxeles de color distintos (en más de 2) entre la CPU y la GPU con la vista corrida 3 a la derecha y 2 abajo (la GPU no vuelve a proyectar lo que cae)
+  fallShiftCtl?: number;   // (lo mismo sin lo que cae)
   fxReused?: number;       // con lo que cae: lecturas de la GPU en que no se volvió a proyectar ni a subir (GpuCompositor.fxReused)
   icePx?: number;          // con hielo: píxeles de color de la CPU que el hielo cambia
   aquaPx?: number;         // con algas: píxeles de planta de agua en la vista, y de ellos los que difieren
@@ -976,7 +978,17 @@ async function run(): Promise<void> {
       if (r.icePx < 100) r.pass = false;
     }
     // (unas hojas que no se ven no prueban nada: cuántos puntos caen en la vista)
-    if (o.weather?.fall) r.fxReused = gpu.fxReused;
+    if (o.weather?.fall) {
+      r.fxReused = gpu.fxReused;
+      // (el control: lo mismo sin lo que cae, por lo que la escena ya difiera al correr la vista)
+      const off = (oo: Frame2DOptions) => { const c2 = frame2DParts(rs, b, oo).view, g2 = gpu.read(rs, b, oo, 'color'); let k = 0; for (let i = 0; i < VW * VH; i++) if ([0, 1, 2].some((ch) => Math.abs(c2[i * 4 + ch]! - g2[i * 4 + ch]!) > 2)) k++; return k; };
+      const o2: Frame2DOptions = { ...o, vx: o.vx + 3, vy: o.vy + 2 };
+      r.fallShift = off(o2);
+      r.fallShiftCtl = off({ ...o2, weather: { ...o2.weather!, fall: null } });
+      // (hasta 8 de más: "velo con agua y algas, giro 2" ya daba 5 con la GPU que proyectaba lo que cae a la vista en cada cuadro,
+      // f1674cd; la lluvia sobre el velo con la vista corrida, de antes de este cambio)
+      if (r.fallShift > r.fallShiftCtl + 8) r.pass = false;
+    }
     if (o.weather?.fall?.leaves) { r.leafPts = fallSource(b, o, sectionFor(b, o))?.count ?? 0; if (r.leafPts < 4) r.pass = false; }
     // (un tinte que no cambia nada no prueba nada: los píxeles de color que cambia en la CPU)
     if (o.tint) {

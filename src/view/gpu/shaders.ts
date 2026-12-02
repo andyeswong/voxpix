@@ -662,12 +662,13 @@ in vec3 aPos;          // x, y (píxel de la vista), profundidad
 in vec3 aCol;          // 0..255
 in vec2 aMisc;         // tamaño, emisiva
 uniform vec2 uViewSize;
+uniform vec2 uShift;   // lo que se resta a x, y (lo que cae viene en píxeles de la imagen horneada: el origen de la vista)
 out float vDepth;
 out vec3 vCol;
 out float vEm;
 void main() {
   vDepth = aPos.z; vCol = aCol / 255.0; vEm = aMisc.y;
-  gl_Position = vec4((aPos.xy + aMisc.x * 0.5) / uViewSize * 2.0 - 1.0, 0.0, 1.0);
+  gl_Position = vec4((aPos.xy - uShift + aMisc.x * 0.5) / uViewSize * 2.0 - 1.0, 0.0, 1.0);
   gl_PointSize = aMisc.x;
 }`;
 
