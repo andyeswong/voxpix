@@ -538,7 +538,7 @@ export class GpuCompositor {
       if (ice) {
         gl.uniform3fv(w.u.uIceC, [...ice.colors[0], ...ice.colors[1]]);
         // El campo de distancias a la orilla (water.ts, iceField): se sube entero cuando cambia
-        const F = iceField(wl as unknown as WaterGrid);
+        const F = iceField(wl as unknown as WaterGrid, ice.r);
         if (!this.tIce || this.iceOf !== wl || this.iceVersion !== F.version || this.iceSize[0] !== wl.gw || this.iceSize[1] !== wl.gh) {
           let full = this.iceOf !== wl || this.iceVersion !== F.version - 1 || !F.last;
           if (!this.tIce || this.iceSize[0] !== wl.gw || this.iceSize[1] !== wl.gh) { if (this.tIce) gl.deleteTexture(this.tIce); this.tIce = tex2D(gl, gl.R32F, wl.gw, wl.gh, gl.RED, gl.FLOAT, null); this.iceSize = [wl.gw, wl.gh]; full = true; }

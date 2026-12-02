@@ -241,6 +241,44 @@ describe('hielo sobre el agua en reposo', () => {
     world = () => 0;
   });
 
+  it('con un alcance pequeño (r), los recuadros se rehacen con ese margen; pedir más lo rehace entero', () => {
+    const gw = 80, gh = 60, N = gw * gh, sv = { v: 0 };
+    const ops: Array<{ v: number; shift: [number, number] | null; box: [number, number, number, number] | null }> = [];
+    const since = (v: number) => {
+      if (v === sv.v) return { v, all: false, shift: null, box: null };
+      if (!ops.length || ops[0]!.v > v + 1) return { v: sv.v, all: true, shift: null, box: null };
+      let sx = 0, sy = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let k = ops.length - 1; k >= 0 && ops[k]!.v > v; k--) { const o = ops[k]!; if (o.shift) { sx += o.shift[0]; sy += o.shift[1]; continue; } const bb = o.box!; x0 = Math.min(x0, bb[0] - sx); y0 = Math.min(y0, bb[1] - sy); x1 = Math.max(x1, bb[2] - sx); y1 = Math.max(y1, bb[3] - sy); }
+      x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(gw - 1, x1); y1 = Math.min(gh - 1, y1);
+      return { v: sv.v, all: false, shift: sx || sy ? [sx, sy] as [number, number] : null, box: x0 <= x1 && y0 <= y1 ? [x0, y0, x1, y1] as [number, number, number, number] : null };
+    };
+    const w = { gw, gh, sim: { depth: new Float32Array(N), ground: new Float32Array(N), solid: new Uint8Array(N) }, basin: new Uint8Array(N).fill(1), tones: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]] as [number, number, number][], staticSince: since, depthSince: since };
+    let ox = 0;
+    const world = (x: number, y: number) => ((x * 7 + y * 3) % 19 === 0 || x % 29 < 2 ? 0 : 3);
+    const load = (x0: number, x1: number) => { for (let y = 0; y < gh; y++) for (let x = x0; x <= x1; x++) { w.sim.depth[y * gw + x] = world(x + ox, y); w.sim.solid[y * gw + x] = 0; } ops.push({ v: ++sv.v, shift: null, box: [x0, 0, x1, gh - 1] }); };
+    load(0, gw - 1);
+    const ice = iceLook({ mix: 1, reach: 8 })!;
+    expect(ice.r).toBe(5);
+    iceField(w as unknown as WaterGrid, ice.r);
+    const s0 = { ...iceFieldStats };
+    let biggest = 0;
+    for (const dx of [4, 6, -3, 8]) {
+      ox += dx; shiftGrid(w.sim.depth, gw, gh, 1, dx, 0, 0); shiftGrid(w.sim.solid, gw, gh, 1, dx, 0, 1); ops.push({ v: ++sv.v, shift: [dx, 0], box: null });
+      if (dx > 0) load(gw - dx, gw - 1); else load(0, -dx - 1);
+      const got = iceField(w as unknown as WaterGrid, ice.r);
+      for (const [a0, , a1] of got.last?.rects ?? []) biggest = Math.max(biggest, a1 - a0 + 1);
+      const fresh = shoreField(gw, gh, (j) => !!w.sim.solid[j] || w.sim.depth[j]! < 0.04 || !w.basin[j]);
+      for (let i = 0; i < N; i++) for (const bq of [0, 9, 15]) expect([dx, i, bq, isIce(ice, got.field[i]!, bq)]).toEqual([dx, i, bq, isIce(ice, fresh[i]!, bq)]);
+    }
+    expect(iceFieldStats.full - s0.full).toBe(0);
+    // (un recuadro: lo que entra más el margen r a cada lado; con 17 serían 34 más)
+    expect(biggest).toBeLessThanOrEqual(8 + 2 * ice.r);
+    // Pedir un radio mayor del que es exacto: entero, y exacto
+    const f1 = iceFieldStats.full, big = iceField(w as unknown as WaterGrid, 17);
+    expect(iceFieldStats.full - f1).toBe(1);
+    expect(big.field).toEqual(shoreField(gw, gh, (j) => !!w.sim.solid[j] || w.sim.depth[j]! < 0.04 || !w.basin[j]));
+  });
+
   it('la distancia a la orilla y el umbral, en enteros', () => {
     // (una rejilla de 7 x 7 con orilla solo en la celda (0, 3))
     const sh = (j: number) => j === 3 * 7;
