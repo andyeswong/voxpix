@@ -19,7 +19,7 @@ import type { GeneratedRegion } from './regiongen';
 import { cloudShade, sunQ } from './sunlight';
 import { waveSlope } from './waves';
 import { climateCell } from './climate';
-import { seenThrough, isIce, shoreDist2, type WaterLook } from './waterlook';
+import { seenThrough, isIce, shoreField, type WaterLook } from './waterlook';
 import { windowContains, type SectionWindow } from './section';
 
 const CELL = 2;                                   // vóxeles por celda del simulador
@@ -798,6 +798,39 @@ export interface WaterGrid {
   readonly zRange?: readonly [number, number];     // las alturas con agua posible (por defecto WATER_ZMIN..WATER_ZMAX)
 }
 
+// El campo de distancias a la orilla del hielo (waterlook.ts, shoreField) de una rejilla. Se mira en cada llamada qué celdas
+// son orilla (pared, seca o agua que no es de cuenca; una comparación por celda) y se rehace solo lo que puede cambiar: el
+// recuadro de lo cambiado con ICE_CELLS de margen, calculado con la orilla de ICE_CELLS más alrededor. Ahí queda exacto todo lo
+// que está a menos de ICE_CELLS celdas de su orilla (lo único que puede helar); lo de más lejos puede quedar con un valor de
+// antes, también más lejos. version cambia con él, y rect dice el recuadro rehecho la última vez (null: todo)
+export const ICE_CELLS = 17;                     // celdas: mayor que el alcance máximo (ICE_REACH_MAX + 1) / 2
+const iceFields = new WeakMap<WaterGrid, { mask: Uint8Array; field: Int32Array; version: number; gw: number; rect: [number, number, number, number] | null }>();
+export function iceField(w: WaterGrid): { field: Int32Array; version: number; rect: readonly [number, number, number, number] | null } {
+  const N = w.gw * w.gh, sim = w.sim, gw = w.gw, gh = w.gh;
+  let e = iceFields.get(w), fresh = false;
+  if (!e || e.gw !== gw || e.mask.length !== N) { iceFields.set(w, (e = { mask: new Uint8Array(N), field: new Int32Array(N), version: 0, gw, rect: null })); fresh = true; }
+  let x0 = gw, y0 = gh, x1 = -1, y1 = -1;
+  for (let i = 0; i < N; i++) {
+    const m = sim.solid[i] || sim.depth[i]! < WATER_SHOW || !w.basin[i] ? 1 : 0;
+    if (e.mask[i] === m && !fresh) continue;
+    e.mask[i] = m;
+    const x = i % gw, y = (i - x) / gw;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  if (x1 < 0) return e;
+  const mask = e.mask, K = ICE_CELLS;
+  const rx0 = Math.max(0, x0 - K), ry0 = Math.max(0, y0 - K), rx1 = Math.min(gw - 1, x1 + K), ry1 = Math.min(gh - 1, y1 + K);
+  const wx0 = Math.max(0, rx0 - K), wy0 = Math.max(0, ry0 - K), wx1 = Math.min(gw - 1, rx1 + K), wy1 = Math.min(gh - 1, ry1 + K);
+  if (fresh || (wx1 - wx0 + 1) * (wy1 - wy0 + 1) >= N) { shoreField(gw, gh, (j) => mask[j] === 1, e.field); e.rect = null; }
+  else {
+    const ww = wx1 - wx0 + 1, wh = wy1 - wy0 + 1, sub = shoreField(ww, wh, (j) => mask[(wy0 + Math.floor(j / ww)) * gw + wx0 + (j % ww)] === 1);
+    for (let y = ry0; y <= ry1; y++) for (let x = rx0; x <= rx1; x++) e.field[y * gw + x] = sub[(y - wy0) * ww + x - wx0]!;
+    e.rect = [rx0, ry0, rx1, ry1];
+  }
+  e.version++;
+  return e;
+}
+
 // Dibuja el agua en la vista (vx, vy, vw, vh de la imagen horneada). `view` y `depthBuf` tienen lo ya dibujado
 // (mundo + personajes); `total` (opcional) es la luz por píxel de la vista, que aquí se completa.
 // `worldLights`: todas las luces del mundo (fijas y dinámicas)
@@ -822,6 +855,7 @@ export function drawWater(w: WaterGrid, b: Baked, view: Uint8ClampedArray, depth
   // Lo de debajo y de alrededor, tal como estaba antes del agua (para el reflejo y la refracción)
   const srcView = view.slice(), srcDepth = depthBuf.slice(), srcTotal = total ? total.slice() : null, srcSun = look?.sun ? look.sun.amount.map(sunQ) : null;      // (el sol, en sus pasos, como lo lee la GPU)
   const white = w.tones[4]!;
+  const iceF = look?.ice ? iceField(w).field : null;
   // Altura de la superficie de una vecina (los bordes secos o sólidos cuentan como la propia celda)
   const sAt = (j: number, own: number) => (sim.solid[j] || sim.depth[j]! <= 0.01 ? own : sim.ground[j]! + sim.depth[j]!);
 
@@ -883,7 +917,7 @@ export function drawWater(w: WaterGrid, b: Baked, view: Uint8ClampedArray, depth
     }
     const shift = Math.max(-2, Math.min(2, Math.round(sx * 5)));        // las ondas desplazan el fondo y el reflejo
     // El hielo (waterlook.ts): la distancia de la celda a la orilla, una vez por celda
-    const shoreD2 = look?.ice && w.basin[i] ? shoreDist2(gw, gh, (j) => !!sim.solid[j] || sim.depth[j]! < WATER_SHOW || !w.basin[j], gx, gy, look.ice.r) : -1;
+    const shoreD2 = iceF && w.basin[i] ? iceF[i]! : -1;
     for (let sy = sy0; sy < sy1; sy++) {
       const ty = sy - vy;
       if (ty < 0 || ty >= vh) continue;

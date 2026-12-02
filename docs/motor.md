@@ -2127,9 +2127,10 @@ frame2D(state, baked, { ...o, ice: { mix: 1, reach: 12, colors: [[188, 214, 228]
   orilla con `mix` 1 (8 por defecto, de 1 a 32). Subiendo `mix` poco a poco, el frente avanza hacia dentro.
 - Opaco: dos colores (el segundo en 1 de cada 4 píxeles de la trama), con la luz y el brillo de la superficie, sin reflejo
   ni transparencia (lo de debajo, las plantas de agua también, no se ve).
-- La cuenta va en enteros (`waterlook.ts`, `shoreDist2` e `isIce`), igual en la CPU y en la GPU. Coste: cada píxel de agua de
-  cuenca busca la orilla hasta `ceil((mix * reach + 1) / 2)` celdas; con hielo, la GPU sube la profundidad del agua de ese
-  margen alrededor de la vista.
+- La cuenta va en enteros, igual en la CPU y en la GPU. La distancia de cada celda a la orilla sale de un campo
+  (`waterlook.ts`, `shoreField`: la distancia euclídea exacta, en dos pasadas) que se rehace solo cuando cambia qué celdas son
+  orilla (`water.ts`, `iceField`, que lo mira en cada cuadro con una comparación por celda) y se sube entero a la GPU en ese
+  momento. El shader lee un texel por píxel: el coste no crece con `reach`.
 
 ### El sol
 

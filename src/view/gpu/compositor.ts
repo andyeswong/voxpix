@@ -17,7 +17,7 @@ import { sectionFor, ghostMix, entitySun } from '../../world/frame2d';
 import { secIdx, windowBorderSpans, type SectionLayer } from '../../world/section';
 import { backlitAt, highlightMask, entitySprite, entitySky, warmEntity, HEADINGS, entityDepthRange, entityLightPick, emissiveMask, onView, shadowCasters, occupancy, screenBox, dropLook, SHADOW_REACH, EW, EH, BACKGROUND, fogParams, type Frame2DOptions, type EntitySprite } from '../../world/frame2d';
 import { worldPointAt, skyAmbient, unprojector, SKY_RAYS, type Baked, type BakedLight } from '../../world/bake';
-import { waterRows, waterDepthRects, WATER_ZMIN, WATER_ZMAX } from '../../world/water';
+import { waterRows, waterDepthRects, iceField, WATER_ZMIN, WATER_ZMAX, type WaterGrid } from '../../world/water';
 import { materialsOf } from '../../core';
 import { fallSource, coverLook, coverInCut } from '../../world/precipitation';
 import { waveTile, waveAhead, WAVE_T, type WaveTile } from '../../world/waves';
@@ -102,6 +102,12 @@ export class GpuCompositor {
   private tintCodes = false;
   private faceCodes = false;           // (si la cara subida del horneado de ahora los lleva)
   private tintUp: Float32Array | null = null;
+  // El campo de distancias del hielo, subido (iceField): de qué agua y de qué versión
+  private tIce: WebGLTexture | null = null;
+  private iceOf: object | null = null;
+  private iceVersion = -1;
+  private iceSize: [number, number] = [0, 0];
+  private iceUp = new Float32Array(0);
   private backVals: Float32Array<ArrayBuffer> = new Float32Array(16);
   private tHl: WebGLTexture | null = null;
   private hlMask: Uint8Array | null = null;
@@ -528,8 +534,22 @@ export class GpuCompositor {
       gl.uniform1f(w.u.uGlow, state.water!.glow ?? 0);
       const ice = iceLook(o.ice);
       gl.uniform1i(w.u.uIceT, ice?.t ?? 0);
-      gl.uniform1i(w.u.uIceR, ice?.r ?? 0);
-      if (ice) gl.uniform3fv(w.u.uIceC, [...ice.colors[0], ...ice.colors[1]]);
+      if (ice) {
+        gl.uniform3fv(w.u.uIceC, [...ice.colors[0], ...ice.colors[1]]);
+        // El campo de distancias a la orilla (water.ts, iceField): se sube entero cuando cambia
+        const F = iceField(wl as unknown as WaterGrid);
+        if (!this.tIce || this.iceOf !== wl || this.iceVersion !== F.version || this.iceSize[0] !== wl.gw || this.iceSize[1] !== wl.gh) {
+          let full = this.iceOf !== wl || this.iceVersion !== F.version - 1 || !F.rect;
+          if (!this.tIce || this.iceSize[0] !== wl.gw || this.iceSize[1] !== wl.gh) { if (this.tIce) gl.deleteTexture(this.tIce); this.tIce = tex2D(gl, gl.R32F, wl.gw, wl.gh, gl.RED, gl.FLOAT, null); this.iceSize = [wl.gw, wl.gh]; full = true; }
+          if (this.iceUp.length !== F.field.length) this.iceUp = new Float32Array(F.field.length);
+          // (de la vez anterior, solo cambió el recuadro rehecho: se sube ese)
+          const [x0, y0, x1, y1] = full ? [0, 0, wl.gw - 1, wl.gh - 1] : F.rect!;
+          for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) this.iceUp[y * wl.gw + x] = F.field[y * wl.gw + x]!;
+          subImage(gl, this.tIce, x0, y0, x1 - x0 + 1, y1 - y0 + 1, gl.RED, gl.FLOAT, this.iceUp, wl.gw, 1);
+          this.iceOf = wl; this.iceVersion = F.version;
+        }
+      }
+      bindTex(gl, 7, gl.TEXTURE_2D, ice ? this.tIce : null, w.u.uIceField);
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -1422,9 +1442,8 @@ export class GpuCompositor {
       subImage(gl, this.tWStatic!, 0, 0, wl.gw, wl.gh, gl.RGBA, gl.FLOAT, staticOf(), wl.gw, 4);
     }
     // Cada cuadro, solo las celdas que se ven: sus columnas (y una más a cada lado, por las vecinas) y las filas en que su
-    // agua puede caer en la vista (waterRows, las mismas que pinta el agua, con dos de margen por las vecinas). Con hielo, el
-    // margen llega hasta donde se busca la orilla (iceLook.r)
-    const M = 2 + (iceLook(o.ice)?.r ?? 0);
+    // agua puede caer en la vista (waterRows, las mismas que pinta el agua, con dos de margen por las vecinas)
+    const M = 2;
     const gx0 = Math.max(0, Math.floor(o.vx / 2) - M), gx1 = Math.min(wl.gw - 1, Math.ceil((o.vx + o.vw) / 2) + M);
     const [ry0, ry1] = waterRows(b.options.originY ?? 0, b.options.oblique?.y ?? 1, o.vy, o.vh, wl.gh, wl.zRange ?? [WATER_ZMIN, WATER_ZMAX]);
     const gy0 = Math.max(0, ry0 - M), gy1 = Math.min(wl.gh - 1, ry1 + M);

@@ -7,7 +7,7 @@
 import { DEEP_FROM, DEEP_TO, DEEP_R, WATER_SHOW } from '../../world/water';
 import { CLOUD_DARK, SUN_Q } from '../../world/sunlight';
 import { SNOW_COLOR, SNOW_MIX } from '../../world/precipitation';
-import { CLEAR_BASE, CLEAR_STEP, CLEAR_MAX, NO_SHORE } from '../../world/waterlook';
+import { CLEAR_BASE, CLEAR_STEP, CLEAR_MAX, ICE_FAR } from '../../world/waterlook';
 import { RIDE_GAIN } from '../../world/waves';
 
 // (un número de JS como float de GLSL: 1 tiene que ir como 1.0)
@@ -462,8 +462,8 @@ uniform ivec2 uWaveK;
 uniform vec3 uAmbient;
 uniform vec3 uTones[5];             // 0..255
 uniform float uGlow;                // luz mínima de la superficie (agua emisiva)
-uniform int uIceT;                  // el hielo (waterlook.ts, iceLook): mix * reach en 1/256 de vóxel (0: sin hielo), hasta
-uniform int uIceR;                  // cuántas celdas se busca la orilla, y sus dos colores (0..255)
+uniform int uIceT;                  // el hielo (waterlook.ts, iceLook): mix * reach en 1/256 de vóxel (0: sin hielo), su campo de
+uniform sampler2D uIceField;        // distancias a la orilla por celda (shoreField, enteros exactos) y sus dos colores (0..255)
 uniform vec3 uIceC[2];
 uniform int uNLights;
 ${LIGHT_TABLE}
@@ -575,20 +575,12 @@ void main() {
     float sp = pow(ndh, 160.0) * kk * 3.0;
     if (sp > 0.02) { spec += sp; sp3 += lightCol(i).rgb * sp; }
   }
-  // El hielo (waterlook.ts, shoreDist2 e isIce): la celda de orilla más cercana (pared, seca o agua que no es de cuenca), y
-  // la distancia contra mix * reach + 1 con la trama; opaco, sin reflejo, con la luz y el brillo de la superficie
+  // El hielo (waterlook.ts, shoreField e isIce): la distancia de la celda a la orilla más cercana (pared, seca o agua que no
+  // es de cuenca), del campo, contra mix * reach + 1 con la trama; opaco, sin reflejo, con la luz y el brillo de la superficie
   int bq = BAYER[(px & 3) + ((sy & 3) << 2)];
-  int shoreQ = ${NO_SHORE};
-  if (uIceT > 0 && basin) for (int ddy = -uIceR; ddy <= uIceR; ddy++) for (int ddx = -uIceR; ddx <= uIceR; ddx++) {
-    ivec2 cc = c + ivec2(ddx, ddy);
-    if (cc.x < 0 || cc.y < 0 || cc.x >= uGrid.x || cc.y >= uGrid.y) continue;
-    int q = 4 * (ddx * ddx + ddy * ddy);
-    if (q >= shoreQ) continue;
-    vec4 st = wStatic(cc);
-    if (st.g != 0.0 || wDepth(cc) < ${glf(WATER_SHOW)} || st.b == 0.0) shoreQ = q;
-  }
+  int shoreQ = uIceT > 0 && basin ? int(texelFetch(uIceField, c, 0).r) : ${ICE_FAR};
   int iceLim = uIceT - bq * 16 + 256;
-  if (shoreQ < ${NO_SHORE} && iceLim > 0 && shoreQ * 65536 < iceLim * iceLim) {
+  if (shoreQ < ${ICE_FAR} && iceLim > 0 && shoreQ * 65536 < iceLim * iceLim) {
     vec3 ic = spec > 0.35 ? uTones[4] : (bq >= 12 ? uIceC[1] : uIceC[0]);
     oColor = vec4(ic / 255.0, 1.0);
     oDepth = vec4(depthHere, 0.0, 0.0, 0.0);

@@ -5,9 +5,9 @@ import { material, type Palette } from '../src/core';
 import { bakeWorld, type Baked } from '../src/world/bake';
 import { frame2DParts, type Frame2DOptions } from '../src/world/frame2d';
 import { StaticVoxels, WorldState } from '../src/world/state';
-import { WaterLayer } from '../src/world/water';
+import { WaterLayer, iceField, ICE_CELLS, type WaterGrid } from '../src/world/water';
 import { WorldView, type Quarter } from '../src/world/view';
-import { ICE_COLORS, NO_SHORE, iceLook, isIce, shoreDist2, type IceOptions } from '../src/world/waterlook';
+import { ICE_COLORS, ICE_FAR, NO_SHORE, iceLook, isIce, shoreDist2, shoreField, type IceOptions } from '../src/world/waterlook';
 import type { World } from '../src/world/build';
 
 const PAL: Palette = { ramps: [{ name: 'tierra', colors: ['#302010', '#604020'] }] };
@@ -91,6 +91,76 @@ describe('hielo sobre el agua en reposo', () => {
       // (a 31, la playa está a 2; la pared más cercana, a 22)
       for (const y of [16, 20, 24]) expect([y, iceColors.has(at(surfacePx(b, 30, y)))]).toEqual([y, true]);
     } finally { beach = false; }
+  });
+
+  it('el campo de distancias (shoreField) decide lo mismo que buscar la orilla, con cualquier mezcla y alcance', () => {
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    let cells = 0, ice = 0;
+    for (const [gw, gh, p] of [[40, 30, 0.02], [64, 64, 0.005], [23, 57, 0.1], [50, 50, 0]] as const) {
+      const shore = new Uint8Array(gw * gh).map(() => (rnd() < p ? 1 : 0));
+      // (bordes de orilla en un lado, y una isla)
+      for (let y = 0; y < gh; y++) shore[y * gw] = p > 0.05 ? 1 : shore[y * gw]!;
+      const sh = (j: number) => shore[j] === 1, F = shoreField(gw, gh, sh);
+      for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+        const f = F[y * gw + x]!;
+        expect(f).toBeLessThanOrEqual(ICE_FAR);
+        // (con un radio que cubre toda la rejilla, la búsqueda da la distancia de verdad: el campo, exacta, topada)
+        const all = shoreDist2(gw, gh, sh, x, y, Math.max(gw, gh));
+        expect([x, y, f]).toEqual([x, y, all >= NO_SHORE ? ICE_FAR : Math.min(ICE_FAR, all)]);
+        for (const o of [{ mix: 0.1 }, { mix: 0.5 }, { mix: 1 }, { mix: 1, reach: 32 }, { mix: 0.37, reach: 13 }]) {
+          const L = iceLook(o)!, near = shoreDist2(gw, gh, sh, x, y, L.r);
+          // (la búsqueda mira un cuadrado de radio r; el campo, todo: da lo mismo o menos, y lo que da de menos está fuera del
+          // cuadrado, más lejos de lo que puede helar)
+          if (near < NO_SHORE) expect(f).toBeLessThanOrEqual(near);
+          for (const bq of [0, 7, 15]) { const a = isIce(L, near, bq); expect([x, y, o.mix, bq, isIce(L, f, bq)]).toEqual([x, y, o.mix, bq, a]); if (a) ice++; }
+        }
+        cells++;
+      }
+      if (p === 0) expect([...F].every((v) => v === ICE_FAR)).toBe(true);
+    }
+    expect(cells).toBeGreaterThan(8000);
+    expect(ice).toBeGreaterThan(1000);
+  });
+
+  it('el campo se rehace cuando cambia qué es orilla (y solo entonces)', () => {
+    const gw = 12, gh = 8, N = gw * gh;
+    const w: WaterGrid = { gw, gh, sim: { depth: new Float32Array(N).fill(3), ground: new Float32Array(N), solid: new Uint8Array(N) }, basin: new Uint8Array(N).fill(1), tones: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]] };
+    for (let y = 0; y < gh; y++) w.sim.solid[y * gw] = 1;
+    const a = iceField(w), v0 = a.version, at = (x: number, y: number) => iceField(w).field[y * gw + x]!;
+    expect(at(5, 4)).toBe(4 * 25);
+    expect(iceField(w).version).toBe(v0);                 // (nada cambió)
+    w.sim.depth[4 * gw + 7] = 0;                         // (una celda seca: orilla)
+    expect(at(5, 4)).toBe(4 * 4);
+    expect(iceField(w).version).toBe(v0 + 1);
+    w.sim.depth[4 * gw + 7] = 2.5;                       // (otra profundidad, sigue siendo agua: no cambia)
+    expect(at(5, 4)).toBe(4 * 25);
+    const v2 = iceField(w).version;
+    w.sim.depth[4 * gw + 7] = 1;
+    expect(iceField(w).version).toBe(v2);
+    w.basin[2 * gw + 5] = 0;                             // (agua que no es de cuenca: orilla)
+    expect(at(5, 4)).toBe(4 * 4);
+  });
+
+  it('rehecho por recuadros, el campo da lo mismo que rehecho entero en todo lo que puede helar', () => {
+    let seed = 11;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    const gw = 90, gh = 70, N = gw * gh;
+    const w: WaterGrid = { gw, gh, sim: { depth: new Float32Array(N).fill(3), ground: new Float32Array(N), solid: new Uint8Array(N) }, basin: new Uint8Array(N).fill(1), tones: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]] };
+    for (let y = 0; y < gh; y++) { w.sim.solid[y * gw] = 1; w.sim.solid[y * gw + gw - 1] = 1; }
+    iceField(w);
+    let partial = 0;
+    for (let step = 0; step < 40; step++) {
+      // (unas pocas celdas que se secan o se mojan, juntas, en un sitio al azar)
+      const cx = Math.floor(rnd() * gw), cy = Math.floor(rnd() * gh);
+      for (let k = 0; k < 4; k++) { const x = Math.min(gw - 1, cx + k), i = cy * gw + x; w.sim.depth[i] = w.sim.depth[i]! < 0.04 ? 3 : 0; }
+      const got = iceField(w);
+      if (got.rect) partial++;
+      const fresh = shoreField(gw, gh, (j) => !!w.sim.solid[j] || w.sim.depth[j]! < 0.04 || !w.basin[j]);
+      for (let i = 0; i < N; i++) if (fresh[i]! < 4 * ICE_CELLS * ICE_CELLS) expect([step, i, got.field[i]]).toEqual([step, i, fresh[i]]);
+      for (let i = 0; i < N; i += 7) for (const o of [{ mix: 1, reach: 32 }, { mix: 0.4 }]) { const L = iceLook(o)!; for (const bq of [0, 15]) expect(isIce(L, got.field[i]!, bq)).toBe(isIce(L, fresh[i]!, bq)); }
+    }
+    expect(partial).toBeGreaterThan(30);
   });
 
   it('la distancia a la orilla y el umbral, en enteros', () => {
