@@ -2106,15 +2106,19 @@ fall: { leaves: { density: 1, max: 160, colors: [[200, 80, 20], [230, 160, 40]],
   sustituye un corte. Salen del tick, la semilla y lo alto de las columnas: no hay partículas guardadas.
 - Cuestan poco: cada columna del borde de una copa suelta, en cada vuelta, una hoja con probabilidad 0,38 x densidad. Solo se
   recorren las columnas con copa de los trozos (16 x 16 columnas) que pueden dar algo a la vista, y lo que no cambia (cuáles
-  son, dónde nace la hoja, el suelo de cada columna, su fase y su número al azar) se guarda por trozo hasta que cambian el
-  trozo o uno de sus cuatro vecinos (el borde de una copa mira la columna de al lado): por columna y paso no se calcula ningún ruido. Con densidad 0, nada. Lo que cuesta va con las copas, no con la vista.
+  son, dónde nace la hoja, el suelo de cada columna, su fase y su número al azar) se guarda por trozo hasta que cambian sus
+  vóxeles (`dataVersions`; el borde de un corrimiento no cuenta); si cambia un vecino, solo se mira hacia dónde dan las
+  columnas de su borde. Al correrse la ventana, sus ruidos y sus candidatas siguen valiendo (van anclados al mundo), y el
+  suelo de cada columna se saca cuando se pide. Aclarar más o menos por el tope no rehace las candidatas. Por columna y paso
+  no se calcula ningún ruido. Con densidad 0, nada. Lo que cuesta va con las copas, no con la vista.
   Además del cálculo, cada punto se proyecta y se sube en cada cuadro como una gota: `max` (160) es el tope de hojas.
 - El tope se reparte por toda la vista: se cuentan las hojas que se esperan en ella (las columnas del borde de cada trozo por
   lo que de él cae en la vista) y, si pasan de `max`, se aclaran por igual, como con menos densidad (en cuartos de octava,
   para que no cambie a cada paso de la vista; las que quedan son de las que había). Así se quedan algo por debajo del tope.
   Solo se recorren los trozos cuyas copas, con lo que bajan y lo que las lleva el viento, pueden dar algo a la vista; esa
   lista se guarda mientras no cambian la vista ni los trozos.
-  `leafStats.thin` dice cuánto se aclararon en la última llamada.
+  `leafStats.thin` dice cuánto se aclararon en la última llamada; `rebuilt`, `edges` y `lists`, cuántas fichas de trozo se
+  rehicieron, cuántas solo miraron su borde y cuántas veces se rehizo la lista de trozos.
 - Con lluvia o nieve a la vez, las gotas son las mismas: las hojas van detrás, con su propio tope.
 
 ### El agua con el clima

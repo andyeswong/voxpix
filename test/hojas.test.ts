@@ -124,6 +124,14 @@ describe('hojas que caen', () => {
     for (let y = 38; y < 43; y++) s.set(48, y, 11, material(2, 1));
     const ref = fresh();
     for (let tick = 2400; tick < 4800; tick += 8) expect([tick, pts(b, f(s, tick))]).toEqual([tick, pts(b, f(ref, tick))]);
+    // (y al revés: con copa en x 46 a 49, la 47 no da a +x; quitar la 48 y la 49 (trozo 3) la vuelve a hacer del borde)
+    for (let y = 38; y < 43; y++) s.set(49, y, 11, material(2, 1));
+    // (un vóxel suelto en su trozo: se rehace su ficha mientras la 47 no es del borde)
+    s.set(33, 33, 20, material(0, 1));
+    for (let tick = 4800; tick < 5600; tick += 8) pts(b, f(s, tick));
+    for (let y = 38; y < 43; y++) { s.set(48, y, 11, 0); s.set(49, y, 11, 0); }
+    const ref2 = fresh();
+    for (let tick = 5600; tick < 8000; tick += 8) expect([tick, pts(b, f(s, tick))]).toEqual([tick, pts(b, f(ref2, tick))]);
   });
 
   it('las candidatas de cada ventana de tiempo dan lo mismo vengan de donde vengan: hacia delante, hacia atrás y a saltos', () => {
@@ -148,7 +156,9 @@ describe('hojas que caen', () => {
     const fresh = (src: StaticVoxels) => { const c = new StaticVoxels(src.palette, src.width, src.depth, src.zMin, src.zMax); c.importChunks(src.exportChunks()); return c; };
     const f = (solid: StaticVoxels, tick: number, origin: [number, number]): WeatherFrame => ({ weather: W({ wind: [0.2, 0.1] }), tick, fall: leaves({ max: 5000 }), solid, origin });
     let origin: [number, number] = [0, 0];
+    const all0 = leafStats.columns;
     pts(b, f(s, 100, origin));
+    const all = leafStats.columns - all0;
     for (const [dx, dy] of [[1, 0], [0, 1], [-2, 0], [1, -1]] as const) {
       s.shift(dx, dy);
       origin = [origin[0] + dx * 16, origin[1] + dy * 16];
@@ -162,11 +172,16 @@ describe('hojas que caen', () => {
       void r0;
     }
     // Lo rehecho en el mundo que se corre: con una sola copia de referencia al final, comparar cuánto cuesta seguirlo
-    const before = leafStats.rebuilt;
-    s.shift(1, 0); origin = [origin[0] + 16, origin[1]];
     pts(b, f(s, 300, origin));
-    // (los que entran, los del borde y sus vecinos: una ficha mira si sus columnas dan al exterior, también en el trozo de al lado)
-    expect(leafStats.rebuilt - before).toBeLessThanOrEqual(8 * 4);
+    const before = leafStats.rebuilt, cols0 = leafStats.columns;
+    s.shift(1, 0); origin = [origin[0] + 16, origin[1]];
+    pts(b, f(s, 302, origin));
+    // (solo las de los que entran (8): el borde nuevo no cambió sus vóxeles, y si cambió un vecino solo se mira su borde. Y las
+    // candidatas de los que se quedan siguen valiendo, ancladas al mundo: en el mismo instante se rehacen solo las de la fila
+    // del borde, cuyos lados de fuera cambian; no las de todos)
+    expect(leafStats.rebuilt - before).toBeLessThanOrEqual(8);
+    expect(all).toBeGreaterThan(200);
+    expect(leafStats.columns - cols0).toBeLessThanOrEqual(all / 4);
   });
 
   it('el adelanto (front): el mismo píxel, más cerca de la cámara; y se pintan por delante de su copa', () => {
@@ -232,6 +247,13 @@ describe('hojas que caen', () => {
       if (src) for (let k = 0; k < src.count; k++) { const p = [...src.packed.subarray(k * FX_STRIDE, (k + 1) * FX_STRIDE)]; if (inside(p)) got.push(p.slice(0, 3).join()); }
       const ref = pts(full, fr).filter(inside).map((p) => p.slice(0, 3).join());
       expect([wind, tick, got.sort()]).toEqual([wind, tick, ref.sort()]);
+    }
+    // (aclarar algo más o algo menos no rehace las candidatas, y da lo mismo que un mundo nuevo)
+    for (const tick of [600, 1200]) {
+      part(b, tick, 6);
+      const c0 = leafStats.columns, got = part(b, tick, 4);
+      expect(leafStats.columns - c0).toBe(0);
+      expect([tick, got]).toEqual([tick, part(setup().b, tick, 4)]);
     }
     // (con el tope que aclara y luego sin él, en el mismo instante: las candidatas no se quedan con las de antes)
     const other = setup().b;
