@@ -2099,8 +2099,11 @@ fall: { leaves: { density: 1, max: 160, colors: [[200, 80, 20], [230, 160, 40]],
   hojas no llevan el tinte de la paleta: si las copas se tiñen, conviene dar `colors` del mismo tono.
 - Son puntos de efectos como las gotas: las pinta quien pinta los efectos, igual en la CPU y en la GPU; no caen en lo que
   sustituye un corte. Salen del tick, la semilla y lo alto de las columnas: no hay partículas guardadas.
-- Cuestan poco: solo se miran las casillas de los trozos (16 x 16 columnas) que tienen alguna copa arriba, y eso se guarda por
-  trozo hasta que el trozo cambia. Con densidad 0, nada.
+- Cuestan poco: cada columna con copa arriba suelta, en cada vuelta, una hoja con probabilidad 0,19 x densidad. Solo se
+  recorren las columnas con copa de los trozos (16 x 16 columnas) que pueden dar algo a la vista, y lo que no cambia (cuáles
+  son, dónde nace la hoja, el suelo de cada columna, su fase y su número al azar) se guarda por trozo hasta que el trozo
+  cambia: por columna y paso no se calcula ningún ruido. Con densidad 0, nada. Lo que cuesta va con las copas, no con la vista.
+  Además del cálculo, cada punto se proyecta y se sube en cada cuadro como una gota: `max` (160) es el tope de hojas.
 - Con lluvia o nieve a la vez, las gotas son las mismas: las hojas van detrás, con su propio tope.
 
 ### El agua con el clima

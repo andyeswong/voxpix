@@ -92,6 +92,17 @@ describe('hojas que caen', () => {
     expect(n / frames).toBeGreaterThan(1.2);
   });
 
+  it('lo guardado por trozo se rehace si el mundo cambia: quitar una copa la deja sin hojas, poner un árbol las trae', () => {
+    const { s, b } = setup(0, true, true);
+    const count = (t0: number) => { let n = 0; for (let tick = t0; tick < t0 + 1200; tick += 2) n += pts(b, { weather: W({}), tick, fall: leaves() }).length; return n; };
+    expect(count(0)).toBeGreaterThan(50);
+    for (let z = 9; z < 12; z++) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) s.set(56 + dx, 56 + dy, z, 0);
+    expect(count(2000)).toBe(0);
+    for (let z = 3; z < 9; z++) s.set(90, 90, z, material(1, 1));
+    for (let z = 9; z < 12; z++) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) s.set(90 + dx, 90 + dy, z, material(2, 1));
+    expect(count(4000)).toBeGreaterThan(50);
+  });
+
   it('la densidad y el tope', () => {
     const { b } = setup();
     const count = (l: Partial<LeafFall>) => { let n = 0; for (let tick = 0; tick < 1200; tick += 41) n += pts(b, { weather: W({}), tick, fall: leaves(l) }).length; return n; };
