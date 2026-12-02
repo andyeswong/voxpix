@@ -208,9 +208,14 @@ function canopyChunk(s: StaticVoxels, tab: Uint8Array, c: number): CanopyChunk {
 // semilla y lo alto de las columnas, con los ruidos anclados al mundo (la columna más el origen de la ventana). Solo se
 // recorren las columnas con copa de los trozos que pueden dar algo a la vista (canopyChunk): lo que cuesta va con las
 // copas, no con la vista
+// (para medir: lo acumulado de las llamadas que generan hojas: cuántas, trozos con copa y columnas recorridos, hojas que
+// salen y milisegundos)
+export const leafStats = { calls: 0, chunks: 0, columns: 0, leaves: 0, ms: 0 };
 function leafFall(b: Baked, o: View, f: WeatherFrame, tick: number, Kx: number, Ky: number, lf: LeafFall, out: Points): void {
   const s = f.solid ?? b.source, tab = leafTable(s.palette);
   if (!tab.any) return;
+  const t0 = performance.now();
+  leafStats.calls++;
   const cam = f.camera ?? null, a = b.options.oblique?.y ?? 1, O = b.options.originY;
   const turn = f.solid && cam ? cam : null, [tx, ty] = turn ? turn.pointToWorld(0, 0) : [0, 0], [ux, uy] = turn ? turn.dirToWorld(1, 0) : [1, 0], [wxx, wyy] = turn ? turn.dirToWorld(0, 1) : [0, 1];
   const ax = tx!, ay = ty!, bx = ux!, by = uy!, cx_ = wxx!, cy_ = wyy!, sw = s.width, sdep = s.depth, heights = s.height, turned = !!turn;
@@ -249,6 +254,7 @@ function leafFall(b: Baked, o: View, f: WeatherFrame, tick: number, Kx: number, 
   let q = out.all * FX_STRIDE, n = 0;
   for (let ky = Math.floor(gy0 / CHUNK); ky <= Math.floor(gy1 / CHUNK) && n < max; ky++) for (let kx = Math.floor(gx0 / CHUNK); kx <= Math.floor(gx1 / CHUNK) && n < max; kx++) {
     const rec = canopyChunk(s, tab.canopy, ky * wcols + kx), list = rec.cols;
+    if (list.length) { leafStats.chunks++; leafStats.columns += list.length; }
     if (rec.key[0] !== seed || rec.key[1] !== keyX || rec.key[2] !== keyY) {
       for (let li = 0; li < list.length; li++) { const c0 = list[li]!, sx0 = c0 % sw, sy0 = (c0 - sx0) / sw; rec.ph[li] = hash30(sx0 + keyX, sy0 + keyY, seed) / HASH_ONE; rec.r0[li] = hash30(sx0 + keyX, sy0 + keyY, seed + 5) / HASH_ONE; }
       rec.key = [seed, keyX, keyY];
@@ -291,6 +297,8 @@ function leafFall(b: Baked, o: View, f: WeatherFrame, tick: number, Kx: number, 
     }
   }
   out.all = q / FX_STRIDE;
+  leafStats.leaves += n;
+  leafStats.ms += performance.now() - t0;
 }
 
 // ---- lo que dejan

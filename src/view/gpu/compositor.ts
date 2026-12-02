@@ -82,7 +82,8 @@ export class GpuCompositor {
   // la GPU sigue gastando en el hilo principal
   uploadMs = 0;
   // y de eso, por partes (para medir): horneado y pesos, entidades, agua, gotas
-  readonly parts = { baked: 0, entities: 0, casters: 0, water: 0, drops: 0, fx: 0 };
+  // (fall: de fx, lo de proyectar y subir lo que cae)
+  readonly parts = { baked: 0, entities: 0, casters: 0, water: 0, drops: 0, fx: 0, fall: 0 };
 
   // Lo subido del horneado
   private baked: Baked | null = null;
@@ -557,7 +558,9 @@ export class GpuCompositor {
     up = performance.now();
     const falling = fallSource(b, o, sec);
     const fx = state.effects ? this.projectFx(state.effects.sources, b, o) : { n: 0, emissive: false };
+    const uf = performance.now();
     const fall = falling ? this.projectFall(falling, b) : { n: 0, emissive: false };
+    this.parts.fall = performance.now() - uf;
     this.parts.fx = performance.now() - up;
     if (fx.n || fall.n) {
       const p = this.fx;
@@ -1507,12 +1510,24 @@ export class GpuCompositor {
   // Los puntos de los efectos, proyectados en la CPU (como las gotas: así la GPU pinta los mismos píxeles)
   private fxAt = new Float64Array(0);
   fxReused = 0;                        // (para medir) cuadros en que lo que cae no se volvió a proyectar ni a subir
+  fallUploads = 0;                     // (para medir) veces que se subió lo que cae
+  // Lo reservado en los búferes de puntos (en puntos): se sube con bufferSubData sin reservar de nuevo mientras quepa; si no,
+  // se reserva el doble
+  private fxCap = 0;
+  private fallCap = 0;
+  private upPoints(buf: WebGLBuffer, cap: number, data: Float32Array, n: number): number {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    if (n > cap) { cap = Math.max(256, n * 2); gl.bufferData(gl.ARRAY_BUFFER, cap * 8 * 4, gl.DYNAMIC_DRAW); }
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * 8);
+    return cap;
+  }
   private fallLast: { src: FxSource; serial: number; b: Baked; n: number; emissive: boolean } | null = null;
   // Los efectos de este cuadro, a su búfer (cada cuadro)
   private projectFx(sources: readonly FxSource[], b: Baked, o: Frame2DOptions): { n: number; emissive: boolean } {
     const r = this.projectPoints(sources, b, o, this.fxData);
     this.fxData = r.data;
-    if (r.n) { this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.fxBuf); this.gl.bufferData(this.gl.ARRAY_BUFFER, r.data.subarray(0, r.n * 8), this.gl.DYNAMIC_DRAW); }
+    if (r.n) this.fxCap = this.upPoints(this.fxBuf, this.fxCap, r.data, r.n);
     return { n: r.n, emissive: r.emissive };
   }
   // Lo que cae, a su búfer, en píxeles de la imagen horneada (la vista se resta al pintar, uShift): solo si cambió (su serial)
@@ -1526,7 +1541,7 @@ export class GpuCompositor {
     }
     const r = this.projectPoints([src], b, null, this.fallData);
     this.fallData = r.data;
-    if (r.n) { this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.fallBuf); this.gl.bufferData(this.gl.ARRAY_BUFFER, r.data.subarray(0, r.n * 8), this.gl.DYNAMIC_DRAW); }
+    if (r.n) { this.fallCap = this.upPoints(this.fallBuf, this.fallCap, r.data, r.n); this.fallUploads++; }
     this.fallLast = src.serial !== undefined ? { src, serial: src.serial, b, n: r.n, emissive: r.emissive } : null;
     return { n: r.n, emissive: r.emissive };
   }
