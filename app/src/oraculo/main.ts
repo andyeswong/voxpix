@@ -642,6 +642,7 @@ interface Result {
   climaPx?: number;        // con clima: píxeles de la CPU que el clima cambia
   tintPx?: number;         // con tinte: píxeles de color de la CPU que el tinte cambia
   leafPts?: number;        // con hojas que caen: puntos de lo que cae en el cuadro
+  fxReused?: number;       // con lo que cae: lecturas de la GPU en que no se volvió a proyectar ni a subir (GpuCompositor.fxReused)
   icePx?: number;          // con hielo: píxeles de color de la CPU que el hielo cambia
   aquaPx?: number;         // con algas: píxeles de planta de agua en la vista, y de ellos los que difieren
   aquaDiffer?: number;
@@ -975,6 +976,7 @@ async function run(): Promise<void> {
       if (r.icePx < 100) r.pass = false;
     }
     // (unas hojas que no se ven no prueban nada: cuántos puntos caen en la vista)
+    if (o.weather?.fall) r.fxReused = gpu.fxReused;
     if (o.weather?.fall?.leaves) { r.leafPts = fallSource(b, o, sectionFor(b, o))?.count ?? 0; if (r.leafPts < 4) r.pass = false; }
     // (un tinte que no cambia nada no prueba nada: los píxeles de color que cambia en la CPU)
     if (o.tint) {

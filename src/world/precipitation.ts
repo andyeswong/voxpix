@@ -30,6 +30,10 @@ class Points implements FxSource {
   count = 0;
   private cutBuf = new Float32Array(0);
   private at = new Float64Array(0);
+  // Cambia cuando cambian los puntos de este cuadro (FxSource.serial): al rehacerlos o al quitar los de otro corte
+  serial = 0;
+  private selSec: SectionLayer | null | undefined = undefined;
+  private selAll = -1;
   // De qué salieron
   tick = NaN; vx = 0; vy = 0; vw = 0; vh = 0; rev = 0; max = 0; Kx = 0; Ky = 0;
   weather: WeatherFrame['weather'] | null = null;
@@ -53,8 +57,10 @@ class Points implements FxSource {
   setLook(f: NonNullable<WeatherFrame['fall']>): void { Points.fill(this.look, f); }
   room(n: number): void { if (n * FX_STRIDE > this.packed0.length) { const grown = new Float32Array(n * 2 * FX_STRIDE); grown.set(this.packed0); this.packed0 = grown; } }
   // Los de este cuadro: con un corte, sin los puntos cuyo píxel es de lo que sustituye o de su borde dibujado
-  select(b: Baked, sec: SectionLayer | null): void {
+  select(b: Baked, sec: SectionLayer | null, fresh: boolean): void {
     const d = this.packed0, n = this.all;
+    if (!fresh && sec === this.selSec && n === this.selAll) return;
+    this.serial++; this.selSec = sec; this.selAll = n;
     if (!sec) { this.packed = d; this.count = n; return; }
     if (this.at.length < n * 3) { this.at = new Float64Array(n * 6); this.cutBuf = new Float32Array(n * 2 * FX_STRIDE); }
     const at = this.at, out = this.cutBuf;
@@ -84,9 +90,9 @@ export function fallSource(b: Baked, o: View, sec: SectionLayer | null): FxSourc
   const max = Math.max(0, Math.min(2000, Math.floor(f.fall.max ?? FALL_MAX)));
   let out = buffers.get(b);
   if (!out) buffers.set(b, (out = new Points()));
-  if (!max && !leaves) { out.count = 0; out.all = 0; out.tick = NaN; return out; }
+  if (!max && !leaves) { out.count = 0; out.all = 0; out.tick = NaN; out.serial++; return out; }
   const [Kx, Ky] = viewOffset(f);
-  if (out.tick === tick && out.vx === vx && out.vy === vy && out.vw === v.vw && out.vh === v.vh && out.rev === f.weather.revision && out.weather === f.weather && out.max === max && out.Kx === Kx && out.Ky === Ky && out.solid === f.solid && out.cam === (f.camera ?? null) && out.sameLook(f.fall)) { out.select(b, sec); return out; }
+  if (out.tick === tick && out.vx === vx && out.vy === vy && out.vw === v.vw && out.vh === v.vh && out.rev === f.weather.revision && out.weather === f.weather && out.max === max && out.Kx === Kx && out.Ky === Ky && out.solid === f.solid && out.cam === (f.camera ?? null) && out.sameLook(f.fall)) { out.select(b, sec, false); return out; }
   out.tick = tick; out.vx = vx; out.vy = vy; out.vw = v.vw; out.vh = v.vh; out.rev = f.weather.revision; out.weather = f.weather; out.max = max; out.Kx = Kx; out.Ky = Ky; out.solid = f.solid; out.cam = f.camera ?? null;
   out.setLook(f.fall);
   out.all = 0;
@@ -95,7 +101,7 @@ export function fallSource(b: Baked, o: View, sec: SectionLayer | null): FxSourc
   if (l.rain > 0 && max) fall(b, v, f, tick, Kx, Ky, RAIN, l.rain * share, max, 1, out);
   if (l.snow > 0 && max) fall(b, v, f, tick, Kx, Ky, SNOW, l.snow * share, max, 2, out);
   if (leaves) leafFall(b, v, f, tick, Kx, Ky, leaves, out);
-  out.select(b, sec);
+  out.select(b, sec, true);
   return out;
 }
 

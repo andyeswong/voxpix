@@ -64,6 +64,9 @@ export const FX_STRIDE = 9;      // x, y, z, r, g, b, px, emisiva, estela (en Fx
 export interface FxSource {
   readonly count: number;
   readonly packed: Float32Array;      // count * FX_STRIDE
+  // (opcional) cambia cuando cambian los puntos: quien pinta puede no volver a proyectarlos ni subirlos mientras no cambie.
+  // Sin él, se dan por cambiados en cada llamada
+  readonly serial?: number;
 }
 
 interface Resolved {

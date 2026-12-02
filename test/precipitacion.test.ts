@@ -23,6 +23,25 @@ const opts = (b: Baked, weather: WeatherFrame | null): Frame2DOptions => ({ vx: 
 const points = (b: Baked, f: WeatherFrame) => { const s = fallSource(b, opts(b, f), null); const o: Array<[number, number, number]> = []; if (s) for (let k = 0; k < s.count; k++) o.push([s.packed[k * FX_STRIDE]!, s.packed[k * FX_STRIDE + 1]!, s.packed[k * FX_STRIDE + 2]!]); return o; };
 
 describe('lo que cae', () => {
+  it('su serial (FxSource.serial): igual mientras los puntos son los mismos; cambia al cambiar de paso, de corte o al quedarse sin nada', () => {
+    const { b } = setup();
+    const w = W({ rain: 1 }), f = (tick: number, max?: number): WeatherFrame => ({ weather: w, tick, fall: max === undefined ? {} : { max } });
+    const at = (tick: number, sec: ReturnType<typeof sectionLayer> = null, max?: number) => { const s = fallSource(b, opts(b, f(tick, max)), sec)!; return { s, serial: s.serial!, count: s.count }; };
+    const a = at(10), a2 = at(11);
+    expect(a2.serial).toBe(a.serial);                       // (el mismo paso de 1/30 s)
+    const c = at(12);
+    expect(c.serial).not.toBe(a2.serial);
+    const L = sectionLayer(b, { x0: 40, x1: 80, y0: 30, y1: 90, zMin: 20, depth: 40 })!;
+    const d = at(12, L);
+    expect(d.serial).not.toBe(c.serial);
+    expect(at(12, L).serial).toBe(d.serial);
+    const g = at(12);
+    expect(g.serial).not.toBe(d.serial);
+    const e = at(12, null, 0);
+    expect(e.count).toBe(0);
+    expect(e.serial).not.toBe(g.serial);
+  });
+
   it('nada sin pedirlo, sin lluvia o con tope 0; y el cuadro, el de siempre', () => {
     const { b, state } = setup(), ref = frame2D(state, b, opts(b, null));
     expect(frame2D(state, b, opts(b, { weather: W({ rain: 1 }), tick: 7 }))).toEqual(ref);

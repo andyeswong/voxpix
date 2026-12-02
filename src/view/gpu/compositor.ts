@@ -57,6 +57,11 @@ export class GpuCompositor {
   private readonly drops: Program;
   private readonly fx: Program;
   private readonly fxVao: WebGLVertexArrayObject;
+  // Lo que cae (precipitation.ts, fallSource) va en su propio búfer: se proyecta y se sube solo cuando cambia (FxSource.serial),
+  // la vista o el horneado; los demás efectos, en cada cuadro
+  private readonly fallVao: WebGLVertexArrayObject;
+  private readonly fallBuf: WebGLBuffer;
+  private fallData = new Float32Array(0);
   private readonly fxBuf: WebGLBuffer;
   private fxData = new Float32Array(0);
   private readonly shade: Program;
@@ -232,6 +237,15 @@ export class GpuCompositor {
     this.fxBuf = gl.createBuffer()!;
     gl.bindVertexArray(this.fxVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.fxBuf);
+    for (const [name, k, off] of [['aPos', 3, 0], ['aCol', 3, 3], ['aMisc', 2, 6]] as const) {
+      const l = gl.getAttribLocation(this.fx.prog, name);
+      gl.enableVertexAttribArray(l);
+      gl.vertexAttribPointer(l, k, gl.FLOAT, false, 32, off * 4);
+    }
+    this.fallVao = gl.createVertexArray()!;
+    this.fallBuf = gl.createBuffer()!;
+    gl.bindVertexArray(this.fallVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.fallBuf);
     for (const [name, k, off] of [['aPos', 3, 0], ['aCol', 3, 3], ['aMisc', 2, 6]] as const) {
       const l = gl.getAttribLocation(this.fx.prog, name);
       gl.enableVertexAttribArray(l);
@@ -522,23 +536,23 @@ export class GpuCompositor {
     // 3) los efectos y las gotas, sobre lo que dejó el agua
     up = performance.now();
     const falling = fallSource(b, o, sec);
-    const nfx = state.effects || falling ? this.projectFx(state.effects?.sources ?? [], falling, b, o) : 0;
+    const fx = state.effects ? this.projectFx(state.effects.sources, b, o) : { n: 0, emissive: false };
+    const fall = falling ? this.projectFall(falling, b, o) : { n: 0, emissive: false };
     this.parts.fx = performance.now() - up;
-    if (nfx) {
+    if (fx.n || fall.n) {
       const p = this.fx;
       gl.useProgram(p.prog);
       gl.bindFramebuffer(gl.FRAMEBUFFER, B.dropsFbo);
       bindTex(gl, 0, gl.TEXTURE_2D, B.depth, p.u.uDepthNow);
       gl.uniform2f(p.u.uViewSize, o.vw, o.vh);
-      gl.bindVertexArray(this.fxVao);
-      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.NONE]);
-      gl.uniform1i(p.u.uPass, 0);
-      gl.drawArrays(gl.POINTS, 0, nfx);
-      // (la segunda pasada es la de la luz propia: sin ningún punto que la lleve, no pinta nada)
-      if (o.lights && this.fxEmissive) {
-        gl.drawBuffers([gl.NONE, gl.COLOR_ATTACHMENT1]);
-        gl.uniform1i(p.u.uPass, 1);
-        gl.drawArrays(gl.POINTS, 0, nfx);
+      // (los efectos y después lo que cae, como la CPU; la segunda pasada es la de la luz propia: sin ningún punto que la
+      // lleve, no pinta nada)
+      for (const pass of [0, 1]) {
+        if (pass === 1 && !(o.lights && (fx.emissive || fall.emissive))) break;
+        gl.drawBuffers(pass ? [gl.NONE, gl.COLOR_ATTACHMENT1] : [gl.COLOR_ATTACHMENT0, gl.NONE]);
+        gl.uniform1i(p.u.uPass, pass);
+        if (fx.n) { gl.bindVertexArray(this.fxVao); gl.drawArrays(gl.POINTS, 0, fx.n); }
+        if (fall.n) { gl.bindVertexArray(this.fallVao); gl.drawArrays(gl.POINTS, 0, fall.n); }
       }
       gl.bindVertexArray(this.vao);
     }
@@ -1473,21 +1487,39 @@ export class GpuCompositor {
 
   // Los puntos de los efectos, proyectados en la CPU (como las gotas: así la GPU pinta los mismos píxeles)
   private fxAt = new Float64Array(0);
-  private fxEmissive = false;
-  private projectFx(sources: readonly FxSource[], last: FxSource | null, b: Baked, o: Frame2DOptions): number {
-    const gl = this.gl;
-    let total = 0;
+  fxReused = 0;                        // (para medir) cuadros en que lo que cae no se volvió a proyectar ni a subir
+  private fallLast: { src: FxSource; serial: number; b: Baked; vx: number; vy: number; vw: number; vh: number; n: number; emissive: boolean } | null = null;
+  // Los efectos de este cuadro, a su búfer (cada cuadro)
+  private projectFx(sources: readonly FxSource[], b: Baked, o: Frame2DOptions): { n: number; emissive: boolean } {
+    const r = this.projectPoints(sources, b, o, this.fxData);
+    this.fxData = r.data;
+    if (r.n) { this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.fxBuf); this.gl.bufferData(this.gl.ARRAY_BUFFER, r.data.subarray(0, r.n * 8), this.gl.DYNAMIC_DRAW); }
+    return { n: r.n, emissive: r.emissive };
+  }
+  // Lo que cae, a su búfer: solo si cambió (su serial), la vista o el horneado; si no, lo que ya está subido
+  private projectFall(src: FxSource, b: Baked, o: Frame2DOptions): { n: number; emissive: boolean } {
+    const L = this.fallLast;
+    if (src.serial !== undefined && L && L.src === src && L.serial === src.serial && L.b === b && L.vx === o.vx && L.vy === o.vy && L.vw === o.vw && L.vh === o.vh) {
+      this.fxReused++;
+      return { n: L.n, emissive: L.emissive };
+    }
+    const r = this.projectPoints([src], b, o, this.fallData);
+    this.fallData = r.data;
+    if (r.n) { this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.fallBuf); this.gl.bufferData(this.gl.ARRAY_BUFFER, r.data.subarray(0, r.n * 8), this.gl.DYNAMIC_DRAW); }
+    this.fallLast = src.serial !== undefined ? { src, serial: src.serial, b, vx: o.vx, vy: o.vy, vw: o.vw, vh: o.vh, n: r.n, emissive: r.emissive } : null;
+    return { n: r.n, emissive: r.emissive };
+  }
+  // Los puntos de unas fuentes, proyectados a la vista (8 floats por punto en data, que crece si hace falta)
+  private projectPoints(sources: readonly FxSource[], b: Baked, o: Frame2DOptions, data: Float32Array<ArrayBuffer>): { n: number; emissive: boolean; data: Float32Array<ArrayBuffer> } {
+    let total = 0, emissive = false;
     for (const s of sources) total += s.count;
-    if (last) total += last.count;
-    this.fxEmissive = false;
-    if (!total) return 0;
-    if (this.fxData.length < total * 8) this.fxData = new Float32Array(Math.max(256, total * 2) * 8);
+    if (!total) return { n: 0, emissive, data };
+    if (data.length < total * 8) data = new Float32Array(Math.max(256, total * 2) * 8);
     if (this.fxAt.length < total * 3) this.fxAt = new Float64Array(Math.max(512, total * 2) * 3);
     const at = this.fxAt;
-    let out = this.fxData;
+    let out = data;
     let n = 0;
-    for (let si = 0, sn = sources.length + (last ? 1 : 0); si < sn; si++) {
-      const s = si < sources.length ? sources[si]! : last!;
+    for (const s of sources) {
       const d = s.packed;
       b.cam.projectMany(d, s.count, FX_STRIDE, at);
       for (let k = 0; k < s.count; k++) {
@@ -1497,20 +1529,16 @@ export class GpuCompositor {
         for (let st = 0; st < len; st++) {
           const ty = ty0 - st;
           if (tx + px <= 0 || ty + px <= 0 || tx >= o.vw || ty >= o.vh) continue;
-          if (out.length < (n + 1) * 8) { const grown = new Float32Array(out.length * 2); grown.set(out); out = this.fxData = grown; }
+          if (out.length < (n + 1) * 8) { const grown = new Float32Array(out.length * 2); grown.set(out); out = grown; }
           const w = n * 8;
           out[w] = tx; out[w + 1] = ty; out[w + 2] = depth;
-          if (d[q + 7]! > 0) this.fxEmissive = true;
+          if (d[q + 7]! > 0) emissive = true;
           out[w + 3] = d[q + 3]!; out[w + 4] = d[q + 4]!; out[w + 5] = d[q + 5]!; out[w + 6] = px; out[w + 7] = d[q + 7]!;
           n++;
         }
       }
     }
-    if (n) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.fxBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, out.subarray(0, n * 8), gl.DYNAMIC_DRAW);
-    }
-    return n;
+    return { n, emissive, data: out };
   }
 
   private projectDrops(state: RenderState, b: Baked, o: Frame2DOptions): number {
