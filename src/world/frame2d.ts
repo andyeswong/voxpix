@@ -16,6 +16,7 @@ import { swaySources, swayTable, aquaticMask, bareOf, SWAY_FILL } from './sway';
 import { tintTable, shownCode, voxelAtKey, tintPixel, type PaletteTint } from './tint';
 import { iceLook, type IceOptions } from './waterlook';
 import { applyVeil, MAX_VEIL_HOLES, type VeilFrame, type VeilHole } from './veil';
+import { applyUi, type UiLayer } from '../ui/ui';
 import { sectionLayer, secIdx, sectionAt, windowBorderSpans, type SectionCut, type SectionLayer } from './section';
 
 export interface Frame2DOptions {
@@ -69,6 +70,9 @@ export interface Frame2DOptions {
   // El velo de carga (veil.ts): tapa lo que falta de la imagen (sin generar o sin hornear) con la nube del juego, encima
   // de todo salvo las entidades con overVeil. null o sin campo: el cuadro de siempre, byte a byte
   veil?: VeilFrame | null;
+  // La interfaz (ui/ui.ts: Ui.end), encima de todo, también del velo: una capa del tamaño de la vista (vw x vh). null o sin
+  // campo: el cuadro de siempre, byte a byte
+  ui?: UiLayer | null;
 }
 
 // La capa de sección de unas opciones (o null), guardada por horneado: se rehace si cambia la caja o la imagen
@@ -212,6 +216,7 @@ export function frame2D(state: RenderState, b: Baked, o: Frame2DOptions): Uint8C
   if (o.background === 'transparent') clearTransparent(out);
   if (o.section || o.sectionLayer) { applyGhost(out, depth, state, b, o); drawSectionBorder(out, sectionFor(b, o), o); }
   if (o.veil?.veil.any) applyVeil(out, o.veil, o, veilHoles(state, b, o));
+  if (o.ui) applyUi(out, o.ui, o.vw, o.vh);
   return out;
 }
 

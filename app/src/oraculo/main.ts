@@ -16,6 +16,8 @@ import type { ShapeSpec } from '../../../src/worldgen';
 import { bakeWorld, rebakeChanged, shiftBaked, type Baked } from '../../../src/world/bake';
 import { frame2D, frame2DParts, shadeLayers, applyFog, applyGhost, clearTransparent, sectionFor, sceneLayer, drawSectionBorder, veilHoles, type Frame2DOptions } from '../../../src/world/frame2d';
 import { Veil, markVeil, applyVeil, VEIL_MISSING, VEIL_READY } from '../../../src/world/veil';
+import { Ui, applyUi, type UiLayer } from '../../../src/ui/ui';
+import { sampleUi, sampleState } from '../../../src/samples/interfaz';
 import { applyLayers } from '../../../src/lighting/shade';
 import { StaticVoxels, WorldState, type RenderState } from '../../../src/world/state';
 import type { World } from '../../../src/world/build';
@@ -118,6 +120,10 @@ interface Scenario {
   // (big: textura de 264 x 264, que no es potencia de dos, con la deriva puesta para que en la vista caigan u = 1848 = 7 x 264 y
   // v = 528 = 2 x 264: donde la división en float32 de la GPU se quedaba una por debajo)
   velo?: { tex?: boolean; big?: boolean; hole?: boolean; frames?: number; color?: [number, number, number] };
+  // La interfaz (Frame2DOptions.ui): el ejemplo de src/samples/interfaz.ts en esa pestaña y a esa escala, con el puntero sobre
+  // una casilla (su tooltip) si hover. Además del cuadro: una interfaz quieta no sube nada a la GPU, y con el puntero movido
+  // sube solo lo que cambió (y ese cuadro también, CPU contra GPU)
+  ui?: { tab?: number; scale?: number; hover?: boolean };
   veg?: boolean;          // con vegetación (vegetate): follaje con luz horneada y dinámica, y sumergido en el lago
   glass?: boolean;        // con mamparas de vidrio (glaze) alrededor de la salida
   highlight?: (w: World) => [number, number, number, number, number, number];   // resaltar esa caja del mundo
@@ -589,6 +595,11 @@ SCENARIOS.push({ name: 'hojas que caen, la ventana corrida y vuelta', theme: 'me
 // El hielo sobre el agua en reposo (Frame2DOptions.ice), desde la orilla: en el lago con pisotones (lo que se mueve también es cuenca), en los 4
 // giros, con el rizado, con el sol, con nieve y bajo el cielo, sin luces, con corte, en un mundo alto y con la ventana corrida
 for (const q of [0, 1, 2, 3] as Quarter[]) SCENARIOS.push({ name: `velo de carga, giro ${q}`, theme: 'medieval', pos: [172, 170], quarter: q, ticks: 120, velo: { tex: true, hole: true, frames: 3 } });
+for (const q of [0, 1] as Quarter[]) SCENARIOS.push({ name: `interfaz sobre el mundo, giro ${q}`, theme: 'medieval', pos: [172, 170], quarter: q, ticks: 120, ui: { tab: q, hover: true } });
+SCENARIOS.push({ name: 'interfaz a escala 2, notas', theme: 'medieval', ticks: 120, ui: { tab: 2, scale: 2, hover: true } });
+SCENARIOS.push({ name: 'interfaz sobre el velo de carga y el hueco del jugador', theme: 'medieval', pos: [172, 170], ticks: 120, velo: { tex: true, hole: true, frames: 3 }, ui: { tab: 0, hover: true } });
+SCENARIOS.push({ name: 'interfaz sin luces y fondo transparente', theme: 'medieval', ticks: 120, lights: false, clearBg: true, ui: { tab: 1, hover: true } });
+SCENARIOS.push({ name: 'interfaz con niebla, cielo y corte', theme: 'medieval', cave: true, fog: true, pos: [172, 170], ticks: 120, section: { width: 64, painter: true, z: 1 }, ui: { tab: 0 } });
 for (const q of [0, 1] as Quarter[]) SCENARIOS.push({ name: `velo de carga con textura de 264 (múltiplos exactos), giro ${q}`, theme: 'medieval', pos: [172, 170], quarter: q, ticks: 120, velo: { big: true, hole: true, frames: 3 } });
 SCENARIOS.push({ name: 'velo de carga con trama (sin textura)', theme: 'medieval', ticks: 120, velo: { frames: 5, color: [60, 64, 90] } });
 SCENARIOS.push({ name: 'velo de carga sin luces y fondo transparente', theme: 'medieval', ticks: 120, lights: false, clearBg: true, velo: { tex: true, hole: true, frames: 2 } });
@@ -652,6 +663,12 @@ interface Result {
   loadVeilPx?: number;     // con velo de carga: píxeles que tapa en la CPU
   loadHolePx?: number;     // y los que destapa el hueco del jugador (overVeil)
   loadVeilDiffer?: number; // de esos, los que difieren entre la CPU y la GPU (tiene que ser 0)
+  uiPx?: number;           // con interfaz: sus píxeles en la vista, y cuántos difieren entre la CPU y la GPU (0)
+  uiDiffer?: number;
+  uiQuietUploaded?: number; // píxeles que sube la GPU con la misma interfaz otra vez (0)
+  uiMovedUploaded?: number; // y con el puntero movido (lo que cambió: uiMovedDirty), y los distintos en ese cuadro (0)
+  uiMovedDirty?: number;
+  uiMovedDiffer?: number;
   control?: { differ: number; mulOff2: number; addOff2: number; colorOff: number };   // con clima: la escena sin él
   swayPx?: number;         // con clima: píxeles de la vista que salen de otra columna, y de ellos los que difieren
   swayDiffer?: number;
@@ -879,6 +896,18 @@ async function run(): Promise<void> {
       }
       o = { ...o, veil: { veil: vv, color: sc.velo.color ?? [230, 236, 255], texture, offset } };
     }
+    // La interfaz: el ejemplo; con hover, el puntero sobre la primera casilla con tooltip que se encuentre
+    let uiOf: ((x: number, y: number) => UiLayer) | null = null, hoverAt: [number, number] = [-1, -1];
+    if (sc.ui) {
+      const U = new Ui(), S = sampleState(), sc2 = sc.ui.scale ?? 1;
+      S.tab = sc.ui.tab ?? 0;
+      uiOf = (x, y) => { U.begin({ x, y, down: false, pressed: false, released: false, keys: [] }, VW, VH, sc2); sampleUi(U, S); return U.end(); };
+      if (sc.ui.hover) for (let y = 0; y < VH && hoverAt[0] < 0; y += 2) for (let x = 0; x < VW && hoverAt[0] < 0; x += 2) {
+        uiOf(x, y);
+        if ((U as unknown as { tip: string | null }).tip) hoverAt = [x, y];
+      }
+      o = { ...o, ui: uiOf(hoverAt[0], hoverAt[1]) };
+    }
     if (sc.prepared && !prep) prep = gpu.prepareJob(b);
     if (prep) { let n = 0; while (!prep.run(-Infinity)) if (++n > 100000) throw new Error('la subida por partes no acaba'); }
     if (sc.warm) gpu.prewarm(b, o, sc.warm(state));
@@ -990,7 +1019,7 @@ async function run(): Promise<void> {
     // (con ghost, el cuadro lleva el cielo de la superficie de delante en lo que queda delante de un vóxel con velo: hace
     // falta la profundidad; las capas sueltas, sin ella, como las de la GPU)
     const veiled = !!(sc.section?.ghost && sectionFor(b, o)?.ghost);
-    const cpuFinal = layers ? applyLayers(parts.view, veiled ? shadeLayers(parts.total!, o, b, parts.depth, parts.sun) : layers) : o.fog || secLine || veiled || o.veil ? parts.view.slice() : parts.view;
+    const cpuFinal = layers ? applyLayers(parts.view, veiled ? shadeLayers(parts.total!, o, b, parts.depth, parts.sun) : layers) : o.fog || secLine || veiled || o.veil || o.ui ? parts.view.slice() : parts.view;
     if (o.fog) applyFog(cpuFinal, parts.depth, b, o);
     if (o.background === 'transparent') clearTransparent(cpuFinal);
     if (veiled) applyGhost(cpuFinal, parts.depth, rs, b, o);
@@ -999,6 +1028,7 @@ async function run(): Promise<void> {
     // (el velo de carga, encima de todo, salvo los huecos)
     let veilBase: Uint8ClampedArray | null = null;
     if (o.veil?.veil.any) { veilBase = cpuFinal.slice(); applyVeil(cpuFinal, o.veil, o, veilHoles(rs, b, o)); }
+    if (o.ui) applyUi(cpuFinal, o.ui, VW, VH);
     const c1 = performance.now();
     const gFinal = gpu.read(rs, b, o, 'frame');
     const c2 = performance.now();
@@ -1055,6 +1085,34 @@ async function run(): Promise<void> {
       if (r.tintPx < 100) r.pass = false;
     }
     if (sc.shift) r.gpuShifts = (window as unknown as { __gpuShifts: () => number }).__gpuShifts();
+    // La interfaz: sus píxeles iguales en la CPU y la GPU; quieta, la GPU no sube nada; con el puntero movido, solo lo que cambió
+    if (sc.ui && o.ui && uiOf) {
+      const L = o.ui, cmpUi = (Lx: UiLayer, cpu: ArrayLike<number>, gpuPx: ArrayLike<number>) => {
+        let n = 0, d = 0;
+        for (let i = 0; i < VW * VH; i++) if (Lx.rgba[i * 4 + 3]) { n++; if ([0, 1, 2, 3].some((ch) => cpu[i * 4 + ch] !== gpuPx[i * 4 + ch])) d++; }
+        return [n, d] as const;
+      };
+      const [n0, d0] = cmpUi(L, cpuFinal, gFinal);
+      r.uiPx = n0; r.uiDiffer = d0;
+      const g = gpu as unknown as { uiUploaded: number };
+      const u0 = g.uiUploaded;
+      const Lq = uiOf(hoverAt[0], hoverAt[1]);
+      gpu.read(rs, b, { ...o, ui: Lq }, 'frame');
+      r.uiQuietUploaded = g.uiUploaded - u0;
+      if (sc.ui.hover && hoverAt[0] >= 0) {
+        // (el tooltip metido en el área puede no moverse con el puntero: entonces, el puntero al otro lado, fuera del control)
+        let L2 = uiOf(hoverAt[0] + 3, hoverAt[1] + 1);
+        if (!L2.dirty) L2 = uiOf(hoverAt[0] - 2, hoverAt[1] - 2);
+        const dirty = L2.dirty ? (L2.dirty[2] - L2.dirty[0] + 1) * (L2.dirty[3] - L2.dirty[1] + 1) : 0;
+        const u1 = g.uiUploaded, gm = gpu.read(rs, b, { ...o, ui: L2 }, 'frame');
+        r.uiMovedUploaded = g.uiUploaded - u1; r.uiMovedDirty = dirty;
+        const cm = frame2D(rs, b, { ...o, ui: L2 });
+        const [, d2] = cmpUi(L2, cm, gm);
+        r.uiMovedDiffer = d2;
+        if (!dirty || r.uiMovedUploaded !== dirty || dirty > (VW * VH) / 4 || d2) r.pass = false;
+      }
+      if (n0 < 2000 || d0 || r.uiQuietUploaded) r.pass = false;
+    }
     // (un velo que no tapa nada, o un hueco que no destapa nada, no prueba nada)
     if (sc.velo) {
       const all = veilBase ? veilBase.slice() : cpuFinal.slice();

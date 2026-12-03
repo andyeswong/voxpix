@@ -15,6 +15,7 @@ import { withEffectLights } from '../../world/effects';
 import { resolveLight } from '../../world/lightutil';
 import { sectionFor, ghostMix, entitySun, veilHoles } from '../../world/frame2d';
 import { veilTexOffset, MAX_VEIL_HOLES, type Veil } from '../../world/veil';
+import type { UiLayer } from '../../ui/ui';
 import { secIdx, windowBorderSpans, type SectionLayer } from '../../world/section';
 import { backlitAt, highlightMask, entitySprite, entitySky, warmEntity, HEADINGS, entityDepthRange, entityLightPick, emissiveMask, onView, shadowCasters, occupancy, screenBox, dropLook, SHADOW_REACH, EW, EH, BACKGROUND, fogParams, type Frame2DOptions, type EntitySprite } from '../../world/frame2d';
 import { worldPointAt, skyAmbient, unprojector, SKY_RAYS, type Baked, type BakedLight } from '../../world/bake';
@@ -621,6 +622,33 @@ export class GpuCompositor {
   private veilTexUp: object | null = null;
   // (las unidades de sus samplers enteros, siempre con una textura de su tipo)
   private tVeilNone: WebGLTexture | null = null;
+  // La capa de la interfaz (ui/ui.ts): su textura y la versión subida; uiUploaded, los píxeles subidos (acumulado: una
+  // interfaz quieta no sube nada)
+  private tUi: WebGLTexture | null = null;
+  private uiUp: { layer: UiLayer | null; version: number; w: number; h: number } = { layer: null, version: -1, w: 0, h: 0 };
+  uiUploaded = 0;
+  private bindUi(p: Program, o: Frame2DOptions, mode: number): void {
+    const gl = this.gl, L = mode === 0 ? o.ui ?? null : null, on = !!L && !!L.bounds && L.w === o.vw && L.h === o.vh;
+    gl.uniform1i(p.u.uUi, on ? 1 : 0);
+    this.tVeilNone ??= tex2D(gl, gl.RGBA8UI, 1, 1, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    if (!on) { bindTex(gl, 11, gl.TEXTURE_2D, this.tVeilNone, p.u.uUiTex); return; }
+    const up = this.uiUp, data = L!.rgba instanceof Uint8Array ? L!.rgba : new Uint8Array(L!.rgba.buffer, L!.rgba.byteOffset, L!.rgba.length);
+    if (!this.tUi || up.w !== L!.w || up.h !== L!.h) {
+      if (this.tUi) gl.deleteTexture(this.tUi);
+      this.tUi = tex2D(gl, gl.RGBA8UI, L!.w, L!.h, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, data);
+      up.w = L!.w; up.h = L!.h; up.layer = L; up.version = L!.version;
+      this.uiUploaded += L!.w * L!.h;
+    } else if (up.layer !== L || up.version !== L!.version) {
+      // (la versión siguiente de la misma capa: solo lo que cambió; si no, entera)
+      const d = up.layer === L && up.version === L!.version - 1 ? L!.dirty : [0, 0, L!.w - 1, L!.h - 1] as const;
+      if (d) {
+        subImage(gl, this.tUi, d[0], d[1], d[2] - d[0] + 1, d[3] - d[1] + 1, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, data, L!.w, 4);
+        this.uiUploaded += (d[2] - d[0] + 1) * (d[3] - d[1] + 1);
+      }
+      up.layer = L; up.version = L!.version;
+    }
+    bindTex(gl, 11, gl.TEXTURE_2D, this.tUi, p.u.uUiTex);
+  }
   private bindLoadVeil(p: Program, o: Frame2DOptions, mode: number): void {
     const gl = this.gl, f = mode === 0 ? o.veil ?? null : null, on = !!f && f.veil.any && f.veil.cols > 0;
     gl.uniform1i(p.u.uLoadVeil, on ? 1 : 0);
@@ -717,6 +745,7 @@ export class GpuCompositor {
     this.setSun(p, this.veilSun?.look ?? null, this.veilSun?.table ?? null);
     gl.uniform1i(p.u.uMode, mode);
     this.bindLoadVeil(p, o, mode);
+    this.bindUi(p, o, mode);
     gl.uniform1i(p.u.uFlip, flip ? 1 : 0);
     gl.uniform1i(p.u.uHeight, o.vh);
     // La niebla por altura, solo en el cuadro (mode 0): las capas sueltas son las de antes

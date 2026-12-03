@@ -751,6 +751,9 @@ uniform ivec3 uVeilColor;
 uniform int uVeilHoles;
 uniform ivec4 uVeilHole[${MAX_VEIL_HOLES}];
 uniform highp sampler2DArray uVeilSpr;
+// La capa de la interfaz (ui/ui.ts), del tamaño del cuadro, RGBA sin premultiplicar
+uniform bool uUi;
+uniform highp usampler2D uUiTex;
 out vec4 oColor;
 
 ${CLIMATE}
@@ -871,16 +874,15 @@ vec4 veilOver(vec4 res, vec3 lit) {
   return vec4(floor(res.rgb + (lit - res.rgb) * uGhostK + 0.5), 1.0);
 }
 
-void main() {
-  ivec2 t = ivec2(gl_FragCoord.xy);
-  if (uFlip) t.y = uHeight - 1 - t.y;
-  if (uLoadVeil && uMode == 0) { vec3 vc; if (loadVeilAt(t, vc)) { oColor = vec4(vc / 255.0, 1.0); return; } }
-  if (uSecBorder && uMode == 0 && secBorder(t + uView)) { oColor = vec4(uSecBorderColor, 1.0); return; }
+// El color del cuadro en el píxel t (fila 0 arriba), sin la interfaz
+vec4 shadeAt(ivec2 t) {
+  if (uLoadVeil && uMode == 0) { vec3 vc; if (loadVeilAt(t, vc)) { return vec4(vc / 255.0, 1.0); } }
+  if (uSecBorder && uMode == 0 && secBorder(t + uView)) { return vec4(uSecBorderColor, 1.0); }
   vec4 sc4 = texelFetch(uColorTex, t, 0);
   vec3 scene = floor(sc4.rgb * 255.0 + 0.5);
   // Con fondo transparente lo que no tiene nada encima sale con alfa 0 y color 0 (frame2d.ts: clearTransparent)
   bool clear = sc4.a == 0.0;
-  if (uMode == 1) { oColor = clear ? vec4(0.0) : vec4(scene / 255.0, 1.0); return; }
+  if (uMode == 1) { return clear ? vec4(0.0) : vec4(scene / 255.0, 1.0); }
   // El velo: ¿este píxel lo lleva?, la superficie de delante y lo que quedó en él
   ivec2 s = t + uView;
   bool gh = uGhost && secGhost(s);
@@ -889,11 +891,10 @@ void main() {
   if (gh) { gg = texelFetch(uGhostGeo, secTexel(s), 0); dNow = texelFetch(uDepthTex, t, 0).r; }
   bool veil = gh && uMode == 0 && dNow >= gg.r - 0.5;
   if (!uLights) {
-    if (uMode != 0) { oColor = vec4(fogged(t, scene) / 255.0, 1.0); return; }
+    if (uMode != 0) { return vec4(fogged(t, scene) / 255.0, 1.0); }
     vec4 res = clear ? vec4(0.0) : vec4(fogged(t, scene), 1.0);
     if (veil) { vec3 fc = floor(texelFetch(uGhostColor, secTexel(s), 0).rgb * 255.0 + 0.5); res = veilOver(res, uFog ? foggedAt(t, fc, gg.r) : fc); }
-    oColor = vec4(res.rgb / 255.0, res.a);
-    return;
+    return vec4(res.rgb / 255.0, res.a);
   }
   vec4 tot4 = texelFetch(uLightTex, t, 0);
   vec3 tot = tot4.rgb, sunV = uSun ? uSunCol * sunOfCode(tot4.a) : vec3(0.0);
@@ -906,8 +907,8 @@ void main() {
   }
   vec3 mul, add;
   layersOf(tot + sunV, amb + sunV, threshold, mul, add);
-  if (uMode == 2) { oColor = vec4(mul / 255.0, 1.0); return; }
-  if (uMode == 3) { oColor = vec4(add / 255.0, 1.0); return; }
+  if (uMode == 2) { return vec4(mul / 255.0, 1.0); }
+  if (uMode == 3) { return vec4(add / 255.0, 1.0); }
   vec4 res = clear ? vec4(0.0) : vec4(fogged(t, clamp(roundEven(scene * mul / 255.0 + add), 0.0, 255.0)), 1.0);
   if (veil) {
     vec3 fc = floor(texelFetch(uGhostColor, secTexel(s), 0).rgb * 255.0 + 0.5), fm, fa;
@@ -917,7 +918,25 @@ void main() {
     vec3 lit = clamp(roundEven(fc * fm / 255.0 + fa), 0.0, 255.0);
     res = veilOver(res, uFog ? foggedAt(t, lit, gg.r) : lit);
   }
-  oColor = vec4(res.rgb / 255.0, res.a);
+  return vec4(res.rgb / 255.0, res.a);
+}
+
+// La interfaz (ui/ui.ts: applyUi), encima de todo, solo en el cuadro: la misma mezcla entera que la CPU
+void main() {
+  ivec2 t = ivec2(gl_FragCoord.xy);
+  if (uFlip) t.y = uHeight - 1 - t.y;
+  vec4 c = shadeAt(t);
+  if (uUi && uMode == 0) {
+    uvec4 u = texelFetch(uUiTex, t, 0);
+    if (u.a == 255u) c = vec4(vec3(u.rgb) / 255.0, 1.0);
+    else if (u.a > 0u) {
+      int a = int(u.a);
+      ivec3 d = ivec3(floor(c.rgb * 255.0 + 0.5));
+      ivec3 o = (ivec3(u.rgb) * a + d * (255 - a) + 127) / 255;
+      c = vec4(vec3(o) / 255.0, max(c.a, float(a) / 255.0));
+    }
+  }
+  oColor = c;
 }`;
 
 

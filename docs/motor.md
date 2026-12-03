@@ -1972,6 +1972,120 @@ una lectura más en el pase final; en la CPU, un pase por píxel solo si hay alg
   texel 264, fuera de la textura, con alfa 0, dejaba líneas de 1 px sin velo. `floorDiv` lo corrige con enteros. Los píxeles que pinta el velo o destapa el hueco dan el mismo byte en la CPU y la GPU
   (`loadVeilDiffer` 0).
 
+## Interfaz
+
+Imágenes, 9-slice, dibujo, texto y controles para el HUD y los menús de un juego, encima de todo (también del velo de
+carga), igual en la CPU y la GPU (`src/ui`). El ejemplo, `src/samples/interfaz.ts`, se ve en `app/interfaz.html`
+(`?w=1080&h=1920` en vertical).
+
+```ts
+import { Ui, uiScale, anchor } from '@voxpix/ui/ui';
+import { attachInput } from '@voxpix/ui/input';
+const ui = new Ui(), input = attachInput(canvas, () => [VW, VH]);
+// cada cuadro:
+ui.begin(input.frame(), VW, VH, uiScale(VW, VH, [180, 150]));
+const p = anchor(ui.area, 'bottom-right', 120, 80, 4);
+ui.panel(p.x, p.y, p.w, p.h);
+if (ui.button('ok', p.x + 4, p.y + 4, 50, 14, undefined, 'Vale').clicked) { /* ... */ }
+compositor.frame(rs, baked, { ...opciones, ui: ui.end() });
+if (!ui.wantsPointer) { /* el clic es para el mundo */ }
+```
+
+**Modo inmediato con memoria.** Cada cuadro el juego describe su interfaz con llamadas entre `begin` y `end`, y los
+controles devuelven su estado. No hay árbol de controles que tener al día con el juego. Lo que dura entre cuadros
+(encima, pulsado, foco) lo guarda `Ui` por id.
+- Las llamadas van a un búfer de órdenes que se reutiliza.
+- `end()` compara las órdenes con las del cuadro anterior. Si son las mismas, no rasteriza nada y la capa no cambia de
+  versión, así que la GPU no sube nada. Si no, rasteriza la unión de los recuadros de las órdenes que cambiaron (las de
+  antes y las de ahora): todas las órdenes, recortadas a ese recuadro, en su orden.
+- `Ui.rastered`: los píxeles rasterizados en el último `end`.
+
+**La capa** (`UiLayer`). Es un RGBA del tamaño del cuadro, sin premultiplicar, con `version`, `dirty` (lo que cambió
+desde la versión anterior) y `bounds` (lo que tiene algo). Un solo rasterizador, en TS, la pinta; la CPU (`applyUi`, al
+final de `frame2D`) y la GPU (en el pase final) solo la componen, con la misma cuenta entera:
+`(ui * a + debajo * (255 - a) + 127) / 255`, y el alfa del cuadro, el mayor de los dos. Así dan el mismo byte por
+construcción. La GPU sube la capa entera la primera vez o si se salta versiones, y si no, solo `dirty`
+(`GpuCompositor.uiUploaded` cuenta los píxeles subidos). Sin `ui`, o con `null`, el cuadro es el de siempre, byte a byte.
+
+**Unidades.** Un píxel de la interfaz es `scale` x `scale` píxeles del cuadro, es decir, del mundo: nada de resolución
+propia. `uiScale(vw, vh, [w, h])` da la escala entera más grande con la que cabe una interfaz de w x h; `ui.area` es el
+cuadro en unidades de la interfaz; `anchor(área, sitio, w, h, margen)` pega un recuadro a una esquina, un borde o el
+centro. Así sirve en apaisado y en vertical.
+
+**Dibujo.**
+- `rect` (relleno y borde de 1), `line` (Bresenham) y `pixel`.
+- `image(img, x, y, { src, tint, scale })`: una imagen o un recorte, con escala entera y tinte (multiplica).
+- `nine({ image, src, l, t, r, b, center }, x, y, w, h, tint)`: las esquinas tal cual; los lados y el centro estirados
+  al vecino más cercano, o en mosaico con `center: 'tile'`.
+- `text(s, x, y, { font, color, width, align, outline, shadow })`: con `width`, cortado por palabras (una palabra más
+  ancha, por letras) y alineado en ese ancho; contorno y sombra de 1. Por punto de código; lo que no tiene glifo, '?'.
+- `clip` / `unclip`: recorta lo de en medio a un recuadro (anidados).
+- `paint(pintura, x, y, w, h)`: el relleno, la imagen o el 9-slice, y el borde encima.
+
+**Controles.**
+- `button(id, x, y, w, h, estilo, texto, { disabled, selected })` devuelve `{ clicked, hover, pressed, focused }`. Cuenta
+  como pulsado al soltar dentro (con el ratón y con el dedo, también un toque que baja y sube en el mismo cuadro), o con
+  Enter o espacio si tiene el foco. El estilo (`ButtonStyle`) da una pintura por estado (normal, hover, pressed,
+  disabled, selected) y el color del aro del foco.
+- `tabs(id, x, y, h, textos, elegida)`: botones en fila, del ancho de su texto; devuelve la elegida.
+- `panel`, `slot(id, x, y, w, h, imagen, cuenta)` (casilla con la imagen centrada y la cuenta abajo a la derecha),
+  `bar(x, y, w, h, valor, máximo)`, y `tooltip(texto)`, que se pinta al final junto al puntero y metido en el área.
+- Foco: el orden en que se declaran los controles. Tab (con mayúsculas, hacia atrás) y las flechas lo mueven; Escape lo
+  quita.
+- `wantsPointer`: el puntero estaba sobre un panel o un control en el último cuadro. Para no picar el mundo a través de
+  un botón.
+
+**Entrada.** `UiInput` (`x`, `y` en píxeles del cuadro, `down`, `pressed`, `released`, `keys`, `shift`). La rellena el
+juego, o `attachInput(lienzo, () => [vw, vh])`: pointer events (ratón y toque) pasados a píxeles del cuadro, con el tamaño
+CSS del lienzo y las bandas de `object-fit: contain`, y las teclas de la ventana. `frame()` da la del cuadro.
+
+**PNG e imágenes.** `UiImage = { w, h, rgba }`, sin premultiplicar.
+- `decodePNG(bytes, inflate)` es del motor: 8 bits (y 1, 2 o 4 en gris y paleta), RGBA, RGB, gris, gris con alfa y
+  paleta, con tRNS, los cinco filtros; sin entrelazado ni 16 bits (error claro). El inflado de zlib se le pasa (node:
+  `zlib.inflateSync`).
+- `decodePNGAsync(bytes)` infla con `DecompressionStream('deflate')`, que tienen los navegadores y node 18+, y
+  `loadPNG(url)` lo carga. El navegador y node dan los mismos píxeles.
+- `loadImage(url)` abre cualquier imagen que el navegador sepa abrir (createImageBitmap sin premultiplicar ni convertir
+  el color). Solo en el navegador; para el oráculo y las pruebas, PNG.
+
+**Fuentes** (`src/ui/font.ts`). `BitmapFont`: una imagen con los glifos y por punto de código su recuadro, avance y
+desplazamiento; `lineHeight` y `ascent`.
+- `defaultFont()` (5x7) y `smallFont()` (3x5, la de pxl). Las dos con mayúsculas, minúsculas con descendentes, dígitos,
+  signos, á é í ó ú ü ñ (también en mayúscula), ¿ y ¡. Los acentos se componen encima de la letra, con una fila libre.
+- `fontFromSheet(png, tabla)` y `fontToSheet(fuente)`: guardarla y cargarla como hoja (PNG + JSON). Una TTF/WOFF se
+  rasteriza una vez en el navegador y se guarda como hoja: el rasterizado cambia de una máquina a otra, así que el juego,
+  el oráculo y las pruebas cargan la hoja.
+- `measure(f, s, ancho?)`, `wrap(f, s, ancho)` y `lineWidth`.
+
+**Lo que cuesta** (`app/interfaz.html?medir=1`, 384 x 216, GPU, 300 cuadros tras calentar):
+
+| | Interfaz (begin, ejemplo, end), p50 / p95 | Cuadro de la GPU (frame), p50 / p95 | Rasterizado / subido por cuadro |
+|---|---|---|---|
+| Quieta, 1x | 0 / 0,1 ms | 0 / 0,1 ms | 0 / 0 px |
+| Quieta, CPU a 6x | 0,1 / 0,3 ms | 0,4 / 0,9 ms | 0 / 0 px |
+| Con un tooltip que sigue al puntero, 6x | 0,4 / 0,7 ms | 0,5 / 1,0 ms | ~1080 / ~1080 px (de 82 944) |
+| Sin interfaz, 6x | - | 0,2 / 0,6 ms | - |
+
+(El reloj de Edge sin ventana va a pasos de 0,1 ms.) Quieta, describir la interfaz y compararla es todo lo que cuesta:
+no se rasteriza ni se sube nada.
+
+**Pruebas.**
+- `test/interfaz.test.ts`:
+  - el PNG contra `encodePNG`, todos los tipos y filtros (también los empates de Paeth) y por DecompressionStream;
+  - las fuentes;
+  - el rasterizador, con el 9-slice estirado y en mosaico;
+  - una interfaz quieta no rasteriza ni cambia de versión; lo rasterizado por partes es lo de una vez; un texto que
+    cambia sin cambiar de ancho y una orden que desaparece se repintan;
+  - los controles con ratón, toque y teclado;
+  - el tooltip, metido en el área;
+  - la mezcla.
+- El oráculo, escenas "interfaz": sobre el mundo en dos giros, a escala 2, sobre el velo de carga y el hueco del jugador,
+  sin luces con fondo transparente, y con niebla, cielo y corte. Comprueba:
+  - los píxeles de la interfaz dan el mismo byte en la CPU y la GPU (`uiDiffer` 0);
+  - la misma interfaz otra vez no sube nada (`uiQuietUploaded` 0);
+  - con el puntero movido se sube justo lo que cambió (`uiMovedUploaded` = `uiMovedDirty`), y ese cuadro también da 0
+    distintos.
+
 ## Lo que flota
 
 `state.floaters` (`src/world/floaters.ts`) mueve cosas que flotan en el agua: nenúfares, hojas, maderas. Cada
