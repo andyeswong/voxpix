@@ -62,6 +62,7 @@ interface MaskCache {
   // vuelve a medir si el trozo cambió (con miles de trozos por hornear, medirla cada vez era casi todo el coste)
   zTop: Int16Array;
   zVer: Float64Array;
+  zShifts: number;              // los corrimientos con los que va la caché de alturas (se corre con los trozos)
   // Lo aplicado a las baldosas por trozo (su estado y su altura): cuántos trozos sin generar (n1) y sin hornear (n2) tapan
   // cada baldosa. Al cambiar un trozo se quita lo suyo de antes y se pone lo de ahora. Va por índice de trozo y en la
   // posición de ese índice: tras un corrimiento sigue cuadrando (lo aplicado a un índice es lo de su recuadro de ahora), y
@@ -81,7 +82,7 @@ export function veilMask(b: Baked): VeilMask {
   let m = masks.get(b);
   if (!m || m.mask.cols !== cols || m.mask.rows !== rows || m.pend.length !== N) {
     m = { mask: { tile: VEIL_TILE, cols, rows, cover: new Uint8Array(cols * rows), serial: 0, any: false }, key: new Float64Array(7).fill(NaN), coverKey: new Float64Array(2).fill(NaN),
-      pend: new Uint8Array(N), zTop: new Int16Array(N), zVer: new Float64Array(N).fill(-1),
+      pend: new Uint8Array(N), zTop: new Int16Array(N), zVer: new Float64Array(N).fill(-1), zShifts: b.shifts ?? 0,
       applied: new Uint8Array(N), appliedZ: new Int16Array(N), n1: new Uint16Array(cols * rows), n2: new Uint16Array(cols * rows) };
     masks.set(b, m);
   }
@@ -89,6 +90,20 @@ export function veilMask(b: Baked): VeilMask {
   const mask = m.mask, cover = mask.cover;
   if (!v) { if (mask.any) { cover.fill(0); mask.any = false; mask.serial++; } m.coverKey.fill(NaN); return mask; }
   const st = v.st, k = m.key, zVer = m.zVer, dv = s.dataVersions;
+  // La caché de alturas va por trozo: al correrse la ventana, se corre con ellos (dataVersions también se corre). Sin esto,
+  // en el cuadro del corrimiento se volvían a medir todos los que faltan (con ~6000, el máximo de Veil.step: ~4,5 ms a 1x)
+  if (m.zShifts !== (b.shifts ?? 0)) {
+    const ls = b.lastShift, sh = b.shifts ?? 0;
+    if (sh === m.zShifts + 1 && ls) {
+      const tx = Math.round(ls.dx / CHUNK), ty = Math.round(ls.dy / CHUNK), C = s.cols, R = s.rows, zTop = m.zTop;
+      const ys = ty > 0 ? 1 : -1, xs = tx > 0 ? 1 : -1;
+      for (let cy = ys > 0 ? 0 : R - 1; cy >= 0 && cy < R; cy += ys) for (let cx = xs > 0 ? 0 : C - 1; cx >= 0 && cx < C; cx += xs) {
+        const ox = cx + tx, oy = cy + ty, c = cy * C + cx;
+        if (ox >= 0 && oy >= 0 && ox < C && oy < R) { zTop[c] = zTop[oy * C + ox]!; zVer[c] = zVer[oy * C + ox]!; } else zVer[c] = -1;
+      }
+    } else zVer.fill(-1);
+    m.zShifts = sh;
+  }
   // 1) Los sin hornear sin nada por pintar quedan listos (y si a alguno que falta le cambiaron los datos, su altura)
   let heights = false;
   // (el reloj de los vóxeles no: escribir no deja listo nada; lo deja publicar, encolar (version, la cola) o correrse)
