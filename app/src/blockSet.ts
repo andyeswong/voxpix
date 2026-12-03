@@ -4,7 +4,7 @@
 // block, saveBlock, removeBlock, blocks, saveSet, loadSet) y el panel "Bloques".
 import { reactive } from 'vue';
 import { Model, material, decode, iconSheet, type Palette, type IconOptions, type IconSheet } from '@core/index';
-import { BlockSet, type BlockProps, type VoxsetFile } from '../../src/world/blocks';
+import { BlockSet, type BlockProps, type VoxsetFile } from '@voxpix/world/blocks';
 import { model, editor, replaceModel, newModelSized, touch } from './store';
 
 interface StoredBlock {

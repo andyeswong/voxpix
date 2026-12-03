@@ -2,7 +2,7 @@
 import { ref, computed } from 'vue';
 import { anim, setRig, generateFromRig } from '../anim';
 import { model } from '../store';
-import type { RigSpec, RigPartSpec, RigFrame, PartMove } from '../../../src/anim/rig';
+import type { RigSpec, RigPartSpec, RigFrame, PartMove } from '@voxpix/anim/rig';
 
 // El rig por partes (src/anim/rig.ts, RigSpec), sin código: cada parte son unos vóxeles (una caja y, si se quiere,
 // solo ciertas rampas) con su cadera (pivote) y su pie; cada cuadro dice cuánto se mueve cada parte (dx, dy, dz) y

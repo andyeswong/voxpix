@@ -6,7 +6,7 @@ import { model, history, version, editor, paint, currentMaterial, touch, toggleL
 import { anim, frameModels } from '../anim';
 import { fx, toggleEffect, drawEffects3D } from '../effects';
 import { FX_PRESETS } from '@core/index';
-import { SOURCE_PRESETS } from '../../../src/lighting';
+import { SOURCE_PRESETS } from '@voxpix/lighting';
 import { startPour, stopPour, fluidState } from '../fluidTool';
 import { fillBox, floodLayer } from '../edit';
 

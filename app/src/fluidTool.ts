@@ -3,7 +3,7 @@
 // agua se ve como vóxeles del material elegido y, cuando se calma, se fija en un solo paso de deshacer.
 import { reactive } from 'vue';
 import { key, unkey } from '@core/index';
-import { VoxelFluid } from '../../src/fluid/voxel';
+import { VoxelFluid } from '@voxpix/fluid/voxel';
 import { model, history, touch, currentMaterial } from './store';
 import { fillWater } from './edit';
 

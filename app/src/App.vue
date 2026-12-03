@@ -20,7 +20,7 @@ import type { LightKind, Tool } from './store';
 import { Model, assertClosedPalette } from '@core/index';
 import { frameFor, renderModel, probeGpu, viewOptions, pngBlob } from './preview';
 import { fluidState, settleNow, startPour, stopPour } from './fluidTool';
-import { toPxlSource, toPxlStack } from '../../src/pxl/bridge';
+import { toPxlSource, toPxlStack } from '@voxpix/pxl/bridge';
 import { inspectPxl, pxlModel, pxlSpriteInto, pxlStackModel } from './pxl/sandbox';
 
 const LIGHT_KINDS: Array<[LightKind, string]> = [['torch', 'antorcha'], ['lamp', 'lámpara'], ['brazier', 'brasero'], ['neon-pink', 'neón rosa'], ['neon-cyan', 'neón cian'], ['screen', 'pantalla']];

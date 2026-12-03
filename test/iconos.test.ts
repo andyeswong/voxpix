@@ -1,7 +1,7 @@
 // La hoja de iconos: cada modelo pintado en su celda (centrado, recortado a lo que tiene), con el índice id -> recuadro,
 // la escala, la celda que no basta (error claro) y la del set de bloques del editor
 import { describe, it, expect } from 'vitest';
-import { Model, material, box, iconSheet, modelIcon } from '../src/core';
+import { Model, material, box, iconSheet, modelIcon } from '@voxpix/core';
 import { replaceModel, history } from '../app/src/store';
 import { newSet, addBlock, block, setIcons } from '../app/src/blockSet';
 

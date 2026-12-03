@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, reactive, watch, onMounted, onUnmounted } from 'vue';
 import { camera } from '@core/index';
-import { SOURCE_PRESETS } from '../../../src/lighting';
+import { SOURCE_PRESETS } from '@voxpix/lighting';
 import { model, version, editor, ui } from '../store';
 import { frameFor, shot, viewOptions, type Frame } from '../preview';
 import PxIcon from './PxIcon.vue';

@@ -2,8 +2,8 @@
 import { ref, computed } from 'vue';
 import { blockSet, addBlock, block, saveBlock, removeBlock, listBlocks, saveSet, closeSet, setIcons, sheetToPng } from '../blockSet';
 import { version, editor } from '../store';
-import type { BlockProps } from '../../../src/world/blocks';
-import { SOURCE_PRESETS } from '../../../src/lighting';
+import type { BlockProps } from '@voxpix/world/blocks';
+import { SOURCE_PRESETS } from '@voxpix/lighting';
 
 // El set de bloques abierto: la lista (clic: ponerlo en el lienzo), guardar el lienzo como bloque nuevo o en el que
 // está abierto, sus propiedades que no salen de las rampas (la luz que emite y la variante tapada) y exportar el

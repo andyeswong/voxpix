@@ -3,7 +3,7 @@
 Every model here is an example of how to build voxel art with VoxPix, and each one is made from source that lives
 in this repository: either a script for the editor API (`window.voxpix`, see [docs/api-agentes.md](../docs/api-agentes.md))
 or a layer file (`.px.js`) for the command line (`import-pxl --stack`, see
-[docs/linea-de-comandos.md](../docs/linea-de-comandos.md)). They are deterministic: running the source again gives
+[docs/linea-de-comandos.md](https://github.com/andyeswong/voxpix-engine/blob/HEAD/docs/linea-de-comandos.md)). They are deterministic: running the source again gives
 the same file, byte for byte.
 
 | Example | What it is | What it shows | Size (voxels) | Source |

@@ -6,7 +6,7 @@
 import { reactive, watch } from 'vue';
 import { History, Model, clipsToFile, clipsFromFile, fitFrame, encodeGIF, DEFAULT_FRAME_MS, DEFAULT_CLIP, type ModelFile, type ModelFileV2, type ModelFileV3 } from '@core/index';
 import { shot } from './preview';
-import { rigFrames, rigFromSpec, type RigSpec } from '../../src/anim/rig';
+import { rigFrames, rigFromSpec, type RigSpec } from '@voxpix/anim/rig';
 import { model, history, touch, replaceModel, editor, type LightSource3D } from './store';
 import { fx, loadEffects, type EffectSource } from './effects';
 

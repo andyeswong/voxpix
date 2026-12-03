@@ -1,7 +1,7 @@
 // Clips con nombre: la versión 3 del .voxpix.json (con un clip "anim" que se repite, la de siempre, byte a byte), leer
 // las versiones 1 y 2 como un clip, el cuadro de un clip en el tiempo, y los clips en el editor (app/src/anim.ts)
 import { describe, it, expect } from 'vitest';
-import { Model, material, box, animationToFile, clipsToFile, clipsFromFile, clipFrameAt, clipDone, DEFAULT_CLIP, type ModelFileV3 } from '../src/core';
+import { Model, material, box, animationToFile, clipsToFile, clipsFromFile, clipFrameAt, clipDone, DEFAULT_CLIP, type ModelFileV3 } from '@voxpix/core';
 import { replaceModel, model, history } from '../app/src/store';
 import { anim, addFrame, clipInfo, selectClip, newClip, renameClip, deleteClip, setLoop, toFile, loadAnimated, frameModels } from '../app/src/anim';
 

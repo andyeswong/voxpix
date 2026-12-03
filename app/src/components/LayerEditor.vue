@@ -2,7 +2,7 @@
 import { ref, watch, onMounted, onUnmounted, computed } from 'vue';
 import { decode, rampOf } from '@core/index';
 import { model, history, version, editor, paint, currentMaterial, touch, toggleLight, ui } from '../store';
-import { SOURCE_PRESETS } from '../../../src/lighting';
+import { SOURCE_PRESETS } from '@voxpix/lighting';
 import { startPour, stopPour, fluidState } from '../fluidTool';
 import { fillBox, floodLayer } from '../edit';
 import { anim, frameModels } from '../anim';

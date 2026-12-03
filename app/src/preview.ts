@@ -2,9 +2,9 @@
 // con ?ruta=cpu, o si se elige en la barra de estado). Los dos dan los mismos píxeles (app/oraculo-render.html).
 // Y lo que comparten la vista previa y la exportación a PNG: el encuadre y la imagen iluminada.
 import { render, camera, lightField3D, fitFrame, renderFirstPerson, type FpCamera, type FpOptions, type RenderOptions, type Rendered, type PointLight3D, type VoxelSource, type Bounds, type Frame } from '@core/index';
-import { GpuVoxelRenderer } from '../../src/view/gpu/voxrender';
-import { lightIntensity, lightOf, SOURCE_PRESETS } from '../../src/lighting';
-import { buildLayers, applyLayers } from '../../src/lighting/shade';
+import { GpuVoxelRenderer } from '@voxpix/view/gpu/voxrender';
+import { lightIntensity, lightOf, SOURCE_PRESETS } from '@voxpix/lighting';
+import { buildLayers, applyLayers } from '@voxpix/lighting/shade';
 import { model, version, editor, ui } from './store';
 
 let gpu: GpuVoxelRenderer | null | undefined;

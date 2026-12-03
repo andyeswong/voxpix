@@ -2,10 +2,10 @@
 // guardar bloques desde el lienzo, volver a ellos, exportar un .voxset.json que el motor acepta, y que un cambio de
 // paleta después de guardar no los rompa (se traducen por el nombre de la rampa)
 import { describe, it, expect } from 'vitest';
-import { Model, material, decode } from '../src/core';
+import { Model, material, decode } from '@voxpix/core';
 import { model, replaceModel, history } from '../app/src/store';
 import { newSet, addBlock, block, saveBlock, saveSet, loadSet, listBlocks, blockSet } from '../app/src/blockSet';
-import { BlockSet } from '../src/world/blocks';
+import { BlockSet } from '@voxpix/world/blocks';
 
 const PAL = { ramps: [
   { name: 'piedra', colors: ['#202428', '#3a4048', '#565e68'] },

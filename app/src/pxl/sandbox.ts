@@ -1,7 +1,7 @@
 // Importar un .px.js sin ejecutarlo en la página: cada trabajo va a un worker nuevo (app/src/pxl/worker.ts), que se
 // mata al acabar o al pasar el tiempo. Lo que vuelve se trata como datos ajenos: se valida antes de tocar el modelo.
-import { Model, decode, type ModelFile, type Palette, type Ramp } from '../../../src/core';
-import { MATERIALS } from '../../../src/core/materials';
+import { Model, decode, type ModelFile, type Palette, type Ramp } from '@voxpix/core';
+import { MATERIALS } from '@voxpix/core/materials';
 
 export type PxlJob =
   | { kind: 'inspect'; source: string; name: string }

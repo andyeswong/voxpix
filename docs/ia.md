@@ -40,7 +40,7 @@ VoxPix está pensado para que un agente lo maneje tan bien como una persona:
   midiendo los píxeles, sin depender de cómo se vea.
 - **Errores que explican.** Cada fallo de la API dice qué esperaba y qué hay («no hay rampa "x"; las rampas son:
   ...»).
-- **Línea de comandos** para trabajar sin navegador: [render, pxl y GIFs](linea-de-comandos.md).
+- **Línea de comandos** para trabajar sin navegador: [render, pxl y GIFs](https://github.com/andyeswong/voxpix-engine/blob/HEAD/docs/linea-de-comandos.md).
 
 ### Consejos para un agente
 

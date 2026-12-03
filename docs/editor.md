@@ -55,7 +55,7 @@ Ctrl+Z deshace y Ctrl+Y (o Ctrl+Mayús+Z) rehace. Cada trazo, caja, relleno o ve
 
 El color no se elige suelto: se elige una **rampa** (un material, del oscuro al claro) y su tono base. El render
 mueve el tono dentro de la rampa según la luz, así que la imagen solo tiene colores de la paleta. Ver
-[El render](render.md).
+[El render](https://github.com/andyeswong/voxpix-engine/blob/HEAD/docs/render.md).
 
 Los tonos de la rampa elegida están en la barra de abajo; ▴ abre la paleta completa, con tres pestañas:
 

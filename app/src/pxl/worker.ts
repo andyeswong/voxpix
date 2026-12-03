@@ -3,8 +3,8 @@
 // que el sitio guarde. En el worker no hay DOM ni localStorage, y antes de ejecutarlo se le quitan la red, el
 // almacenamiento y los subworkers. Solo vuelve un JSON (modelo o lista de vóxeles) que la página valida
 // (app/src/pxl/sandbox.ts). Un bucle infinito solo cuelga el worker, y la página lo mata por tiempo.
-import { loadPxl, pxlAssets, stackPrefixes, paletteFromPxl, spriteToVoxels, stackFromPxl, pxlDirectives, applyDirectives } from '../../../src/pxl/bridge';
-import { Model, type Palette } from '../../../src/core';
+import { loadPxl, pxlAssets, stackPrefixes, paletteFromPxl, spriteToVoxels, stackFromPxl, pxlDirectives, applyDirectives } from '@voxpix/pxl/bridge';
+import { Model, type Palette } from '@voxpix/core';
 import type { PxlJob, PxlReply } from './sandbox';
 
 // Lo que el código del archivo no debe tener: red, almacenamiento del sitio, más código, más workers

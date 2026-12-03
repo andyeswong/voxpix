@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { decode } from '../src/core';
+import { decode } from '@voxpix/core';
 
 // La herramienta de la app usa el estado de Vue y window.setInterval: se prueba con temporizadores simulados
 vi.stubGlobal('window', globalThis);

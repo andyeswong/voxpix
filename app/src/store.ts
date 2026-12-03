@@ -1,6 +1,6 @@
 import { reactive, shallowRef, ref } from 'vue';
 import { Model, History, material, type ModelFile } from '@core/index';
-import { medievalScene } from '../../src/samples/medieval';
+import { medievalScene } from '@voxpix/samples/medieval';
 
 // Estado del editor. El modelo es mutable y no reactivo (es un Map grande); cada cambio sube `version` y
 // los componentes que dibujan escuchan ese número.

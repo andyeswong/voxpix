@@ -99,7 +99,7 @@ const one = modelIcon(set.get(set.index('pico_hierro')).model, { cell: 16, outli
   2026-11-16). Ninguna prueba fija todavía esa huella.
 
 Para que se lea a 16 px (todo el ancho, losas, contraste de luminancia, tonos para lo que se ve) y para medirlo sin
-ver la imagen: [diseno-para-16-px.md](diseno-para-16-px.md). Su ejemplo de prueba de icono es
+ver la imagen: [diseno-para-16-px.md](https://github.com/andyeswong/voxpix-engine/blob/HEAD/docs/runbooks/diseno-para-16-px.md). Su ejemplo de prueba de icono es
 `test/mochila-icono.test.ts`.
 
 ## 5. La prueba
@@ -126,6 +126,6 @@ bunx vitest run test/objetos-mano.test.ts test/mochila-icono.test.ts
 1. Pintar el objeto de pie en su cubo, en `objetosBlocks` (o en un script nuevo como `scripts/objetos.js`), con
    rampas `atravesable` al final de la paleta.
 2. Poner su agarre en `OBJETOS_GRIP` y en el `GRIP` de `test/objetos-mano.test.ts`.
-3. Sacar el icono con las opciones de la barra y medirlo ([diseno-para-16-px.md](diseno-para-16-px.md)).
+3. Sacar el icono con las opciones de la barra y medirlo ([diseno-para-16-px.md](https://github.com/andyeswong/voxpix-engine/blob/HEAD/docs/runbooks/diseno-para-16-px.md)).
 4. Regenerar el `.voxset.json` byte a byte (`models/README.md`) y correr la prueba.
 5. En el juego, sumar los vóxeles menos el agarre a la mano en cada cuadro.

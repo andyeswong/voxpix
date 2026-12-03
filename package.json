@@ -3,20 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "imports": {
-    "#pxl-core": {
-      "types": "./vendor/pxl-core.types.d.ts",
-      "default": "./vendor/pxl/src/core/index.ts"
-    }
-  },
-  "description": "Voxel models to pixel art in the browser: editor, CPU/GPU renderer and a 2.5D voxel-world engine.",
+  "description": "Voxel models to pixel art in the browser: the VoxPix editor. The engine (renderer and 2.5D world) is voxpix-engine.",
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "voxpix": "tsx --tsconfig tsconfig.runtime.json src/cli/main.ts",
     "dev": "vite --config app/vite.config.ts",
     "build": "vite build --config app/vite.config.ts",
-    "icons": "node vendor/pxl/bin/pxl.js build app/icons/icons.px.js --no-preview && cp app/icons/out/icons.png app/icons/out/icons.json app/icons/out/sprites/btn*.png app/src/assets/ui/"
+    "icons": "node node_modules/voxpix-engine/vendor/pxl/bin/pxl.js build app/icons/icons.px.js --no-preview && cp app/icons/out/icons.png app/icons/out/icons.json app/icons/out/sprites/btn*.png app/src/assets/ui/"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
@@ -32,5 +25,8 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/andyeswong/voxpix.git"
+  },
+  "dependencies": {
+    "voxpix-engine": "github:andyeswong/voxpix-engine#a1ebe60e2ff048edaa1a9927485c49f69057d72e"
   }
 }

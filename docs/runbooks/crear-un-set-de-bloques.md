@@ -120,7 +120,7 @@ const set = BlockSet.fromJSON(file as unknown as VoxsetFile);
 const sheet = iconSheet(set.ids().map((id) => ({ id, model: set.get(set.index(id)).model })), { cell: 16, outline: 'both', outlineColor: '#07070a' });
 ```
 
-Para que un bloque se lea a 16 px: [diseno-para-16-px.md](diseno-para-16-px.md).
+Para que un bloque se lea a 16 px: [diseno-para-16-px.md](https://github.com/andyeswong/voxpix-engine/blob/HEAD/docs/runbooks/diseno-para-16-px.md).
 
 ## 7. La prueba
 

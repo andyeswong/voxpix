@@ -2,10 +2,10 @@
 // (fallo de la primera entrega: generar, borrar o mover dejaban un solo cuadro) y generateFromRig sustituye los
 // cuadros 1..n, dejando el 0 como pose de reposo
 import { describe, it, expect } from 'vitest';
-import { Model, box, material } from '../src/core';
+import { Model, box, material } from '@voxpix/core';
 import { model, replaceModel, history } from '../app/src/store';
 import { anim, addFrame, deleteFrame, moveFrame, generateFromRig, frameModels, selectFrame, toFile, loadAnimated } from '../app/src/anim';
-import type { RigSpec } from '../src/anim/rig';
+import type { RigSpec } from '@voxpix/anim/rig';
 
 function bug(): Model {
   const m = new Model({ ramps: [{ name: 'c', colors: ['#202020', '#606060', '#a0a0a0'] }, { name: 'p', colors: ['#400000', '#800000'] }] }, 'bicho');

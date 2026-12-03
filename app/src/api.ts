@@ -12,13 +12,13 @@ import { fillBox, floodLayer, fillWater, step } from './edit';
 import { pngBlob, renderExplore } from './preview';
 import { anim, selectFrame, addFrame, deleteFrame, moveFrame, setFrameMs, play, setRig, generateFromRig, frameMs as framesMs, toFile, loadAnimated, sheetPng, animGif, clipInfo, selectClip, newClip, renameClip, deleteClip, setLoop } from './anim';
 import { fx, FX_KINDS, addEffect, removeEffect, burstEffect, type EffectSource } from './effects';
-import type { RigSpec } from '../../src/anim/rig';
+import type { RigSpec } from '@voxpix/anim/rig';
 import { inspectPxl, pxlStackModel } from './pxl/sandbox';
-import { SOURCE_PRESETS } from '../../src/lighting';
-import { PRESET_PALETTES } from '../../src/samples/palettes';
+import { SOURCE_PRESETS } from '@voxpix/lighting';
+import { PRESET_PALETTES } from '@voxpix/samples/palettes';
 import { addRampFromColor, setTone as setToneOp, loadColors, removeUnusedRamps } from './paletteOps';
 import { newSet, addBlock, block, saveBlock, removeBlock, listBlocks, saveSet, loadSet, setIcons, sheetToPng, blockSet } from './blockSet';
-import type { BlockProps, VoxsetFile } from '../../src/world/blocks';
+import type { BlockProps, VoxsetFile } from '@voxpix/world/blocks';
 import { modelIcon, type IconOptions } from '@core/index';
 
 export type Material = number | string | [number, number] | null;

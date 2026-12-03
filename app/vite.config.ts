@@ -2,19 +2,22 @@ import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import { fileURLToPath } from 'node:url';
 
+// El motor (voxpix-engine) es una dependencia: @voxpix -> su src, y lo que usa del editor (@core, pxl-core) de ahí
+const engine = (p: string) => fileURLToPath(new URL(`../node_modules/voxpix-engine/${p}`, import.meta.url));
 export default defineConfig({
   root: fileURLToPath(new URL('.', import.meta.url)),
   base: './',
   plugins: [vue()],
   resolve: {
     alias: {
-      '@core': fileURLToPath(new URL('../src/core', import.meta.url)),
-      'pxl-core': fileURLToPath(new URL('../vendor/pxl/src/core/index.ts', import.meta.url)),
+      '@voxpix': engine('src'),
+      '@core': engine('src/core'),
+      'pxl-core': engine('vendor/pxl/src/core/index.ts'),
     },
   },
-  server: { host: '0.0.0.0', port: 5190 },
+  server: { host: '0.0.0.0', port: 5190, fs: { allow: ['..', fileURLToPath(new URL('../node_modules/voxpix-engine', import.meta.url))] } },
   build: {
     outDir: 'dist', emptyOutDir: true,
-    rollupOptions: { input: { main: fileURLToPath(new URL('./index.html', import.meta.url)), escena: fileURLToPath(new URL('./escena.html', import.meta.url)), oraculo: fileURLToPath(new URL('./oraculo.html', import.meta.url)), 'oraculo-render': fileURLToPath(new URL('./oraculo-render.html', import.meta.url)), multitud: fileURLToPath(new URL('./multitud.html', import.meta.url)), giro: fileURLToPath(new URL('./giro.html', import.meta.url)), niebla: fileURLToPath(new URL('./niebla.html', import.meta.url)), agua: fileURLToPath(new URL('./agua.html', import.meta.url)), seccion: fileURLToPath(new URL('./seccion.html', import.meta.url)), ventana: fileURLToPath(new URL('./ventana.html', import.meta.url)), viva: fileURLToPath(new URL('./viva.html', import.meta.url)) } },
+    rollupOptions: { input: { main: fileURLToPath(new URL('./index.html', import.meta.url)) } },
   },
 });

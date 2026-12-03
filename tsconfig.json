@@ -19,19 +19,21 @@
     "jsx": "preserve",
     "baseUrl": ".",
     "paths": {
+      "@voxpix/*": [
+        "node_modules/voxpix-engine/src/*"
+      ],
       "@core/*": [
-        "src/core/*"
+        "node_modules/voxpix-engine/src/core/*"
       ],
       "pxl-core": [
-        "vendor/pxl-core.d.ts"
+        "node_modules/voxpix-engine/vendor/pxl-core.d.ts"
       ]
     },
     "noEmit": true
   },
   "include": [
-    "src",
     "test",
     "app/src",
-    "vendor/pxl-core.d.ts"
+    "node_modules/voxpix-engine/vendor/pxl-core.d.ts"
   ]
 }

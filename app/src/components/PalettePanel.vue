@@ -2,7 +2,7 @@
 import { computed, reactive, ref } from 'vue';
 import { rampFromColor, hueName, groupIntoRamps, parsePaletteText, MAX_RAMPS, MAX_TONES } from '@core/index';
 import { model, editor, version, ui } from '../store';
-import { PRESET_PALETTES } from '../../../src/samples/palettes';
+import { PRESET_PALETTES } from '@voxpix/samples/palettes';
 import { setTone, renameRamp, toggleEmissive, addTone, removeTone, addRamp, deleteRamp, moveRamp, removeUnusedRamps, loadColors, rampUsage } from '../paletteOps';
 
 // La paleta completa (rampas): se elige el MATERIAL (rampa) y su tono base; la luz del render se mueve dentro de la
