@@ -15,6 +15,9 @@ export default defineConfig({
       'pxl-core': engine('vendor/pxl/src/core/index.ts'),
     },
   },
+  // The engine is TypeScript source inside node_modules: the dependency scan would read it as JavaScript and crash
+  // the dev server, so no discovery; only vue is pre-bundled
+  optimizeDeps: { noDiscovery: true, include: ['vue'] },
   server: { host: '0.0.0.0', port: 5190, fs: { allow: ['..', fileURLToPath(new URL('../node_modules/voxpix-engine', import.meta.url))] } },
   build: {
     outDir: 'dist', emptyOutDir: true,
