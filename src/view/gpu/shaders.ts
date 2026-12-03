@@ -9,6 +9,8 @@ import { CLOUD_DARK, SUN_Q } from '../../world/sunlight';
 import { SNOW_COLOR, SNOW_MIX } from '../../world/precipitation';
 import { CLEAR_BASE, CLEAR_STEP, CLEAR_MAX, ICE_FAR } from '../../world/waterlook';
 import { RIDE_GAIN } from '../../world/waves';
+import { MAX_VEIL_HOLES, VEIL_TILE } from '../../world/veil';
+import { EW, EH } from '../../world/frame2d';
 
 // (un número de JS como float de GLSL: 1 tiene que ir como 1.0)
 const glf = (v: number) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
@@ -736,6 +738,19 @@ uniform uint uEntNear[MAXE];
 uniform sampler3D uOcc;
 uniform sampler2D uContact;
 uniform vec3 uSunCol;
+// El velo de carga (veil.ts: applyVeil), solo en el cuadro: cuánto tapa cada baldosa (bilineal entera), la textura de la
+// nube (o trama de Bayer), su color y los huecos de las entidades con overVeil (su sprite del atlas)
+uniform bool uLoadVeil;
+uniform highp usampler2D uVeilAmt;
+uniform ivec2 uVeilTiles;
+uniform bool uVeilHasTex;
+uniform highp usampler2D uVeilTex;
+uniform ivec2 uVeilTexSize;
+uniform ivec2 uVeilOff;
+uniform ivec3 uVeilColor;
+uniform int uVeilHoles;
+uniform ivec4 uVeilHole[${MAX_VEIL_HOLES}];
+uniform highp sampler2DArray uVeilSpr;
 out vec4 oColor;
 
 ${CLIMATE}
@@ -818,6 +833,31 @@ vec3 veilLight(ivec2 t, ivec2 s, vec4 gg, out float sunS) {
   return total * ct;
 }
 
+int floorDiv(int a, int b) { return int(floor(float(a) / float(b))); }
+int veilAmt(int i, int j) { return int(texelFetch(uVeilAmt, ivec2(clamp(i, 0, uVeilTiles.x - 1), clamp(j, 0, uVeilTiles.y - 1)), 0).r); }
+bool loadVeilAt(ivec2 t, out vec3 col) {
+  ivec2 s = t + uView;
+  const int S = ${2 * VEIL_TILE};
+  int px = 2 * s.x + 1 - ${VEIL_TILE}, py = 2 * s.y + 1 - ${VEIL_TILE};
+  int i0 = floorDiv(px, S), j0 = floorDiv(py, S);
+  int fx = px - S * i0, fy = py - S * j0;
+  int sum = veilAmt(i0, j0) * (S - fx) * (S - fy) + veilAmt(i0 + 1, j0) * fx * (S - fy) + veilAmt(i0, j0 + 1) * (S - fx) * fy + veilAmt(i0 + 1, j0 + 1) * fx * fy;
+  // (lo de su baldosa, si es más: una tapada es velo hasta su borde; el borde blando, solo hacia fuera)
+  int c = max(sum / (S * S), veilAmt(floorDiv(s.x, ${VEIL_TILE}), floorDiv(s.y, ${VEIL_TILE})));
+  if (c == 0) return false;
+  ivec2 ts = uVeilHasTex ? uVeilTexSize : ivec2(4);
+  int u = s.x + uVeilOff.x, v = s.y + uVeilOff.y;
+  u -= ts.x * floorDiv(u, ts.x); v -= ts.y * floorDiv(v, ts.y);
+  ivec4 tx = uVeilHasTex ? ivec4(texelFetch(uVeilTex, ivec2(u, v), 0)) : ivec4(255, 255, 255, BAYER[v * 4 + u] * 16 + 8);
+  if (c <= 255 - tx.a) return false;
+  for (int k = 0; k < uVeilHoles; k++) {
+    ivec2 ij = t - uVeilHole[k].xy;
+    if (ij.x >= 0 && ij.y >= 0 && ij.x < ${EW} && ij.y < ${EH} && texelFetch(uVeilSpr, ivec3(ij, uVeilHole[k].z), 0).a > 0.0) return false;
+  }
+  col = vec3((tx.rgb * uVeilColor + 127) / 255);
+  return true;
+}
+
 // El velo (rgb 0..255) sobre lo que quedó (res: rgb 0..255 y alfa 0 o 1)
 vec4 veilOver(vec4 res, vec3 lit) {
   if (res.a == 0.0) return vec4(lit, floor(uGhostK * 255.0 + 0.5) / 255.0);
@@ -827,6 +867,7 @@ vec4 veilOver(vec4 res, vec3 lit) {
 void main() {
   ivec2 t = ivec2(gl_FragCoord.xy);
   if (uFlip) t.y = uHeight - 1 - t.y;
+  if (uLoadVeil && uMode == 0) { vec3 vc; if (loadVeilAt(t, vc)) { oColor = vec4(vc / 255.0, 1.0); return; } }
   if (uSecBorder && uMode == 0 && secBorder(t + uView)) { oColor = vec4(uSecBorderColor, 1.0); return; }
   vec4 sc4 = texelFetch(uColorTex, t, 0);
   vec3 scene = floor(sc4.rgb * 255.0 + 0.5);

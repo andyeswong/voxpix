@@ -13,7 +13,8 @@
 import { DIR_VECTORS, KEY_OFF, KEY_SPAN, unkey, FX_STRIDE, rgbOf } from '../../core';
 import { withEffectLights } from '../../world/effects';
 import { resolveLight } from '../../world/lightutil';
-import { sectionFor, ghostMix, entitySun } from '../../world/frame2d';
+import { sectionFor, ghostMix, entitySun, veilHoles } from '../../world/frame2d';
+import { veilTexOffset, MAX_VEIL_HOLES, type Veil } from '../../world/veil';
 import { secIdx, windowBorderSpans, type SectionLayer } from '../../world/section';
 import { backlitAt, highlightMask, entitySprite, entitySky, warmEntity, HEADINGS, entityDepthRange, entityLightPick, emissiveMask, onView, shadowCasters, occupancy, screenBox, dropLook, SHADOW_REACH, EW, EH, BACKGROUND, fogParams, type Frame2DOptions, type EntitySprite } from '../../world/frame2d';
 import { worldPointAt, skyAmbient, unprojector, SKY_RAYS, type Baked, type BakedLight } from '../../world/bake';
@@ -385,6 +386,14 @@ export class GpuCompositor {
     this.drawEntities(state, b, sprites, E, o, lights.length, sun ? { look: sun, table: clim! } : null);
     this.veilSun = sun ? { look: sun, table: clim! } : null;
     this.veilEnt = E; this.veilLights = lights.length;
+    // Los huecos del velo de carga: las entidades con overVeil, por su capa del atlas (ya subida al dibujarlas)
+    this.holeN = 0;
+    if (o.veil?.veil.any) for (const h of veilHoles(state, b, o)) {
+      const layer = this.sprites.get(entitySprite(b, h.e, o).key);
+      if (layer === undefined) continue;
+      this.holeData.set([h.x, h.y, layer, 0], this.holeN * 4);
+      this.holeN++;
+    }
     this.parts.entities = performance.now() - up;
     upMs += this.parts.entities;
 
@@ -603,6 +612,55 @@ export class GpuCompositor {
   }
 
   private veilSun: { look: SunLook; table: ClimateTable } | null = null;
+  // El velo de carga: sus huecos de este cuadro, y sus texturas (cuánto tapa cada baldosa; la nube) con lo que se subió
+  private holeN = 0;
+  private readonly holeData = new Int32Array(MAX_VEIL_HOLES * 4);
+  private tVeilAmt: WebGLTexture | null = null;
+  private veilAmtUp: { v: Veil | null; version: number; cols: number; rows: number } = { v: null, version: -1, cols: 0, rows: 0 };
+  private tVeilTex: WebGLTexture | null = null;
+  private veilTexUp: object | null = null;
+  // (las unidades de sus samplers enteros, siempre con una textura de su tipo)
+  private tVeilNone: WebGLTexture | null = null;
+  private bindLoadVeil(p: Program, o: Frame2DOptions, mode: number): void {
+    const gl = this.gl, f = mode === 0 ? o.veil ?? null : null, on = !!f && f.veil.any && f.veil.cols > 0;
+    gl.uniform1i(p.u.uLoadVeil, on ? 1 : 0);
+    this.tVeilNone ??= tex2D(gl, gl.RGBA8UI, 1, 1, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    if (!on) {
+      bindTex(gl, 6, gl.TEXTURE_2D, this.tVeilNone, p.u.uVeilAmt);
+      bindTex(gl, 9, gl.TEXTURE_2D, this.tVeilNone, p.u.uVeilTex);
+      bindTex(gl, 12, gl.TEXTURE_2D_ARRAY, this.tSprColor, p.u.uVeilSpr);
+      return;
+    }
+    const v = f!.veil, up = this.veilAmtUp;
+    if (!this.tVeilAmt || up.cols !== v.cols || up.rows !== v.rows) {
+      if (this.tVeilAmt) gl.deleteTexture(this.tVeilAmt);
+      this.tVeilAmt = tex2D(gl, gl.R8UI, v.cols, v.rows, gl.RED_INTEGER, gl.UNSIGNED_BYTE, v.amount);
+      up.cols = v.cols; up.rows = v.rows; up.v = v; up.version = v.version;
+    } else if (up.v !== v || up.version !== v.version) {
+      uploadTo(gl, gl.TEXTURE_2D, this.tVeilAmt);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, v.cols, v.rows, gl.RED_INTEGER, gl.UNSIGNED_BYTE, v.amount);
+      up.v = v; up.version = v.version;
+    }
+    const tx = f!.texture ?? null;
+    if (tx && this.veilTexUp !== tx) {
+      if (this.tVeilTex) gl.deleteTexture(this.tVeilTex);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      this.tVeilTex = tex2D(gl, gl.RGBA8UI, tx.w, tx.h, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, tx.rgba instanceof Uint8Array ? tx.rgba : new Uint8Array(tx.rgba.buffer, tx.rgba.byteOffset, tx.rgba.length));
+      this.veilTexUp = tx;
+    }
+    bindTex(gl, 6, gl.TEXTURE_2D, this.tVeilAmt, p.u.uVeilAmt);
+    bindTex(gl, 9, gl.TEXTURE_2D, tx ? this.tVeilTex : this.tVeilNone, p.u.uVeilTex);
+    bindTex(gl, 12, gl.TEXTURE_2D_ARRAY, this.tSprColor, p.u.uVeilSpr);
+    gl.uniform2i(p.u.uVeilTiles, v.cols, v.rows);
+    gl.uniform1i(p.u.uVeilHasTex, tx ? 1 : 0);
+    gl.uniform2i(p.u.uVeilTexSize, tx?.w ?? 4, tx?.h ?? 4);
+    const [ox, oy] = veilTexOffset(f!);
+    gl.uniform2i(p.u.uVeilOff, ox, oy);
+    gl.uniform3i(p.u.uVeilColor, f!.color[0], f!.color[1], f!.color[2]);
+    gl.uniform1i(p.u.uVeilHoles, this.holeN);
+    gl.uniform4iv(p.u.uVeilHole, this.holeData);
+  }
   private setSun(p: Program, sun: SunLook | null, c: ClimateTable | null): void {
     this.gl.uniform1i(p.u.uSun, sun ? 1 : 0);
     if (sun && c) { this.setClimate(p, c); this.gl.uniform1fv(p.u.uSunFace, sun.faces); this.gl.uniform3f(p.u.uSunCol, sun.color[0], sun.color[1], sun.color[2]); }
@@ -658,6 +716,7 @@ export class GpuCompositor {
     if (this.veilSun) bindTex(gl, 5, gl.TEXTURE_2D, this.tClim, p.u.uClimTab);
     this.setSun(p, this.veilSun?.look ?? null, this.veilSun?.table ?? null);
     gl.uniform1i(p.u.uMode, mode);
+    this.bindLoadVeil(p, o, mode);
     gl.uniform1i(p.u.uFlip, flip ? 1 : 0);
     gl.uniform1i(p.u.uHeight, o.vh);
     // La niebla por altura, solo en el cuadro (mode 0): las capas sueltas son las de antes

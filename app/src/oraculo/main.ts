@@ -14,7 +14,8 @@ import { Model, box, material, planFoliage, rgbOf, lilyPadModels, FOLIAGE_RAMPS,
 import { buildWorldState, addWorldFloaters, worldWaterDepth, DEFAULT_WALL_H, type WorldLook } from '../../../src/world/build';
 import type { ShapeSpec } from '../../../src/worldgen';
 import { bakeWorld, rebakeChanged, shiftBaked, type Baked } from '../../../src/world/bake';
-import { frame2D, frame2DParts, shadeLayers, applyFog, applyGhost, clearTransparent, sectionFor, sceneLayer, drawSectionBorder, type Frame2DOptions } from '../../../src/world/frame2d';
+import { frame2D, frame2DParts, shadeLayers, applyFog, applyGhost, clearTransparent, sectionFor, sceneLayer, drawSectionBorder, veilHoles, type Frame2DOptions } from '../../../src/world/frame2d';
+import { Veil, markVeil, applyVeil, VEIL_MISSING, VEIL_READY } from '../../../src/world/veil';
 import { applyLayers } from '../../../src/lighting/shade';
 import { StaticVoxels, WorldState, type RenderState } from '../../../src/world/state';
 import type { World } from '../../../src/world/build';
@@ -111,6 +112,10 @@ interface Scenario {
   // fijo sacado de su código, con esa mezcla. pre: la GPU dibuja antes un cuadro sin tinte (enciende los códigos después)
   tinte?: { mix: number; only?: RegExp; pre?: boolean };
   hielo?: IceOptions;     // el hielo sobre el agua en reposo (Frame2DOptions.ice)
+  // El velo de carga (Frame2DOptions.veil): un bloque de trozos alrededor del jugador sin generar, con los del oeste ya
+  // listos y abriéndose (a medio abrir: bordes blandos, y baldosas tapadas junto a listas). tex: con una textura de nube
+  // hecha aquí (si no, Bayer); hole: el jugador con overVeil; frames: cuadros desde que quedaron listos los del oeste
+  velo?: { tex?: boolean; hole?: boolean; frames?: number; color?: [number, number, number] };
   veg?: boolean;          // con vegetación (vegetate): follaje con luz horneada y dinámica, y sumergido en el lago
   glass?: boolean;        // con mamparas de vidrio (glaze) alrededor de la salida
   highlight?: (w: World) => [number, number, number, number, number, number];   // resaltar esa caja del mundo
@@ -581,6 +586,11 @@ SCENARIOS.push({ name: 'hojas que caen con el tinte de la paleta', theme: 'medie
 SCENARIOS.push({ name: 'hojas que caen, la ventana corrida y vuelta', theme: 'medieval', veg: true, pos: [226, 180], ticks: 97, shift: 'vuelta', clima: otono() });
 // El hielo sobre el agua en reposo (Frame2DOptions.ice), desde la orilla: en el lago con pisotones (lo que se mueve también es cuenca), en los 4
 // giros, con el rizado, con el sol, con nieve y bajo el cielo, sin luces, con corte, en un mundo alto y con la ventana corrida
+for (const q of [0, 1, 2, 3] as Quarter[]) SCENARIOS.push({ name: `velo de carga, giro ${q}`, theme: 'medieval', pos: [172, 170], quarter: q, ticks: 120, velo: { tex: true, hole: true, frames: 3 } });
+SCENARIOS.push({ name: 'velo de carga con trama (sin textura)', theme: 'medieval', ticks: 120, velo: { frames: 5, color: [60, 64, 90] } });
+SCENARIOS.push({ name: 'velo de carga sin luces y fondo transparente', theme: 'medieval', ticks: 120, lights: false, clearBg: true, velo: { tex: true, hole: true, frames: 2 } });
+SCENARIOS.push({ name: 'velo de carga con niebla, cielo y corte', theme: 'medieval', cave: true, fog: true, pos: [172, 170], ticks: 120, section: { width: 64, painter: true, z: 1 }, velo: { tex: true, hole: true, frames: 4 } });
+SCENARIOS.push({ name: 'velo de carga con clima y hojas', theme: 'medieval', veg: true, ticks: 120, clima: { levels: { wind: [0.6, 0.2], rain: 0.5 }, frame: { fall: {} } }, velo: { tex: true, frames: 1 } });
 for (const q of [0, 1, 2, 3] as Quarter[]) SCENARIOS.push({ name: `hielo en el lago, giro ${q}`, theme: 'medieval', pos: [172, 170], quarter: q, ticks: 300, stompEvery: 42, hielo: { mix: 0.6 } });
 SCENARIOS.push({ name: 'hielo en el lago con el agua rizada', theme: 'medieval', veg: true, algas: true, pos: [172, 170], ticks: 200, stompEvery: 42, clima: { levels: { wind: [0.9, 0.35], gust: 0.6, rain: 0.8 }, frame: { waves: 1, fall: {} } }, hielo: { mix: 0.8, reach: 6, colors: [[170, 200, 220], [240, 248, 252]] } });
 SCENARIOS.push({ name: 'hielo en el lago con nieve, sol y cielo', theme: 'medieval', cave: true, pos: [172, 170], ticks: 120, clima: { levels: { snow: 0.6, wind: [0.3, 0.1] }, frame: { fall: {}, cover: true, sunlight: { color: [1, 0.95, 0.85], intensity: 0.5 } }, snow: 0.7 }, hielo: { mix: 0.7 } });
@@ -636,6 +646,9 @@ function viewOf(depth: number, b: Baked, x: number, y: number, z: number): { vx:
 }
 
 interface Result {
+  loadVeilPx?: number;     // con velo de carga: píxeles que tapa en la CPU
+  loadHolePx?: number;     // y los que destapa el hueco del jugador (overVeil)
+  loadVeilDiffer?: number; // de esos, los que difieren entre la CPU y la GPU (tiene que ser 0)
   control?: { differ: number; mulOff2: number; addOff2: number; colorOff: number };   // con clima: la escena sin él
   swayPx?: number;         // con clima: píxeles de la vista que salen de otra columna, y de ellos los que difieren
   swayDiffer?: number;
@@ -828,6 +841,31 @@ async function run(): Promise<void> {
       o = { ...o, tint: { colors, mix: sc.tinte.mix } };
     }
     if (sc.hielo) o = { ...o, ice: sc.hielo };
+    if (sc.velo) {
+      const vv = new Veil(8), src = b.source;
+      // (de view.frame(): ya en ejes de la vista)
+      const who = view.frame().entities.find((e) => e.id === rt.entityId)!, ccx = Math.floor(who.x / 16), ccy = Math.floor(who.y / 16);
+      const block: number[] = [];
+      for (let dy = -3; dy <= 3; dy++) for (let dx = -4; dx <= 4; dx++) {
+        const cx = ccx + dx, cy = ccy + dy;
+        if (cx >= 0 && cy >= 0 && cx < src.cols && cy < src.rows) block.push(cy * src.cols + cx);
+      }
+      markVeil(b, block, VEIL_MISSING);
+      vv.step(b);
+      markVeil(b, block.filter((c) => c % src.cols < ccx), VEIL_READY);
+      for (let k = 0; k < (sc.velo.frames ?? 3); k++) vv.step(b);
+      if (sc.velo.hole) state.entities.find((e) => e.id === rt.entityId)!.overVeil = true;
+      let texture: { w: number; h: number; rgba: Uint8Array } | null = null;
+      if (sc.velo.tex) {
+        const w = 23, h = 17, rgba = new Uint8Array(w * h * 4);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const q = (y * w + x) * 4, n = (x * 37 + y * 91 + ((x * y) % 7) * 23) % 256;
+          rgba[q] = 200 + (n % 56); rgba[q + 1] = 205 + ((n >> 2) % 50); rgba[q + 2] = 215 + ((n >> 3) % 40); rgba[q + 3] = n;
+        }
+        texture = { w, h, rgba };
+      }
+      o = { ...o, veil: { veil: vv, color: sc.velo.color ?? [230, 236, 255], texture, offset: [5, -3] } };
+    }
     if (sc.prepared && !prep) prep = gpu.prepareJob(b);
     if (prep) { let n = 0; while (!prep.run(-Infinity)) if (++n > 100000) throw new Error('la subida por partes no acaba'); }
     if (sc.warm) gpu.prewarm(b, o, sc.warm(state));
@@ -939,12 +977,15 @@ async function run(): Promise<void> {
     // (con ghost, el cuadro lleva el cielo de la superficie de delante en lo que queda delante de un vóxel con velo: hace
     // falta la profundidad; las capas sueltas, sin ella, como las de la GPU)
     const veiled = !!(sc.section?.ghost && sectionFor(b, o)?.ghost);
-    const cpuFinal = layers ? applyLayers(parts.view, veiled ? shadeLayers(parts.total!, o, b, parts.depth, parts.sun) : layers) : o.fog || secLine || veiled ? parts.view.slice() : parts.view;
+    const cpuFinal = layers ? applyLayers(parts.view, veiled ? shadeLayers(parts.total!, o, b, parts.depth, parts.sun) : layers) : o.fog || secLine || veiled || o.veil ? parts.view.slice() : parts.view;
     if (o.fog) applyFog(cpuFinal, parts.depth, b, o);
     if (o.background === 'transparent') clearTransparent(cpuFinal);
     if (veiled) applyGhost(cpuFinal, parts.depth, rs, b, o);
     // (el borde de la ventana del corte va solo en el cuadro final, encima de todo)
     drawSectionBorder(cpuFinal, secLine, o);
+    // (el velo de carga, encima de todo, salvo los huecos)
+    let veilBase: Uint8ClampedArray | null = null;
+    if (o.veil?.veil.any) { veilBase = cpuFinal.slice(); applyVeil(cpuFinal, o.veil, o, veilHoles(rs, b, o)); }
     const c1 = performance.now();
     const gFinal = gpu.read(rs, b, o, 'frame');
     const c2 = performance.now();
@@ -1001,6 +1042,22 @@ async function run(): Promise<void> {
       if (r.tintPx < 100) r.pass = false;
     }
     if (sc.shift) r.gpuShifts = (window as unknown as { __gpuShifts: () => number }).__gpuShifts();
+    // (un velo que no tapa nada, o un hueco que no destapa nada, no prueba nada)
+    if (sc.velo) {
+      const all = veilBase ? veilBase.slice() : cpuFinal.slice();
+      if (o.veil) applyVeil(all, o.veil, o, []);
+      r.loadVeilPx = 0; r.loadHolePx = 0; r.loadVeilDiffer = 0;
+      for (let i = 0; i < VW * VH; i++) {
+        const k = i * 4;
+        const veiled = !!veilBase && [0, 1, 2, 3].some((ch) => veilBase![k + ch] !== cpuFinal[k + ch]);
+        const holed = [0, 1, 2, 3].some((ch) => all[k + ch] !== cpuFinal[k + ch]);
+        if (veiled) r.loadVeilPx++;
+        if (holed) r.loadHolePx++;
+        // (lo que pinta el velo, y lo que destapa el hueco, igual en la CPU y la GPU: es aritmética entera)
+        if ((veiled || holed) && [0, 1, 2, 3].some((ch) => cpuFinal[k + ch] !== gFinal[k + ch])) r.loadVeilDiffer++;
+      }
+      if (r.loadVeilPx < 500 || (sc.velo.hole && r.loadHolePx < 20) || r.loadVeilDiffer) r.pass = false;
+    }
     if (before) {
       const same = (u: ArrayLike<number>, v: ArrayLike<number>) => { for (let i = 0; i < u.length; i++) if (u[i] !== v[i]) return false; return true; };
       r.backSame = { cpu: same(cpuFinal, before.cpu), gpu: same(gFinal, before.gpu) };

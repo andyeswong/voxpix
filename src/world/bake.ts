@@ -11,6 +11,7 @@ import { CHUNK, type StaticVoxels, type FaceSet } from './state';
 import type { Box3 } from './changes';
 import type { WorldLight } from './build';
 import type { LightId } from './state';
+import type { VeilState } from './veil';
 
 // Lo que lleva un trabajo de luz: las cajas cambiadas, los píxeles que cambiaron de cara (de cada rehorneado que se
 // le sumó) y a qué recuadros espera
@@ -102,6 +103,8 @@ export interface Baked {
   liveKeys?: Map<string, () => void>;
   // Mientras se prepara un corrimiento (shiftBakedJob): las copias pueden ir preparando lo suyo (la GPU, sus texturas)
   shifting?: boolean;
+  // El velo de carga (veil.ts): por trozo de vóxeles, 0 listo, 1 sin generar, 2 sin hornear. Se corre con la imagen
+  veilState?: VeilState;
 }
 
 // Lo mínimo que necesita el horneado de un mundo
@@ -1062,6 +1065,7 @@ export function rebakeJobs(b: Baked, chunks: readonly number[], lights: readonly
     let key = `rect:${rect.x0},${rect.y0},${rect.x1},${rect.y1}`;
     if (movedKeys.has(key)) key += `#${++movedSerial}`;
     const token = {};
+    RECT_TOKENS.add(token);
     busy.set(key, token); myRects.push({ key, rect });
     pp.set(token, [plan]);
     let buf: RectBuffers | null = null, col = rect.x0, row = rect.y0, est = 0;
@@ -1503,6 +1507,8 @@ interface RebakeMover {
   held(): { busy: ReadonlyArray<readonly [string, object]>; plans: ReadonlyArray<readonly [object, Plan[]]>; key: string };
 }
 export interface RebakeBatch { epoch: number; lights: boolean; movers: RebakeMover[]; left: number }
+// Las fichas de pendingPlans que son de recuadros (no de luces ni de cielo): el velo de carga (veil.ts) espera solo a esas
+export const RECT_TOKENS = new WeakSet<object>();
 let movedSerial = 0;
 
 // Los trozos de vóxeles que lee el recuadro r al pintarse: la región de stripRegion (lo que puede caer en sus píxeles), con 3
@@ -2002,6 +2008,28 @@ export function shiftBakedJob(b: Baked, dcx: number, dcy: number, opts: { band?:
     b.published.forgotten = [];
     b.lastShift = { serial: b.published.serial, dx: DX, rows, dd: P.dd, dy: DY };
     b.shifts = (b.shifts ?? 0) + 1;
+    // El velo de carga, con los trozos: lo que entra, sin generar
+    const vs = b.veilState;
+    if (vs) {
+      const old = vs.st.slice(), C = s.cols, R = s.rows;
+      for (let cy = 0; cy < R; cy++) for (let cx = 0; cx < C; cx++) {
+        const ox = cx + tx, oy = cy + ty;
+        vs.st[cy * C + cx] = ox >= 0 && oy >= 0 && ox < C && oy < R ? old[oy * C + ox]! : 1;
+      }
+      // Lo borrado (los vóxeles que salieron y su contorno) deja a la vista lo que había detrás sin pintar, hasta el
+      // rehorneado del borde nuevo: los trozos listos cuyo recuadro de pantalla (con toda su altura) lo toca, sin hornear
+      if (gx1 >= 0) {
+        const a = b.options.oblique?.y ?? 1, O = b.options.originY;
+        for (let c = 0; c < C * R; c++) {
+          if (vs.st[c]) continue;
+          const cx = c % C, cy = (c - cx) / C, X0 = cx * CHUNK, Y0 = cy * CHUNK;
+          if (X0 - 1 > gx1 || X0 + CHUNK < gx0) continue;
+          if (Math.floor(O - a * (Y0 + CHUNK) - b.topZ) - 1 > gy1 || Math.ceil(O - a * Y0 - s.zMin) + 1 < gy0) continue;
+          vs.st[c] = 2;
+        }
+      }
+      vs.serial++;
+    }
     b.shiftHold = false;
     b.shifting = false;
     done = true;

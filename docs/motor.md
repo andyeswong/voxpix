@@ -1891,6 +1891,85 @@ compositor.frame(rs, baked, { ...opciones, highlight: { box: view.viewBox([x0, y
   lo pone quien llama, cambiando `color`; `highlight: null` lo apaga.
 - La CPU y la GPU dan lo mismo (el oráculo del juego lo prueba con la fuente en los 4 giros).
 
+## El velo de carga
+
+Con la ventana viva, al andar seguido en una dirección, la imagen horneada se queda atrás: los trozos que entran se
+escriben y su rehorneado va en la cola. Mientras tanto se ve negro, con el agua de esos trozos flotando encima (el
+agua va con su trozo, no con la imagen). El velo de carga tapa esa parte con lo que el juego quiera (nubes, niebla) y
+la destapa con una transición al quedar lista (`src/world/veil.ts`).
+
+```ts
+import { Veil } from '@voxpix/world/veil';
+const velo = new Veil(24);                 // abre en 24 cuadros
+// cada cuadro, antes de componer:
+velo.step(win.baked);
+compositor.frame(rs, win.baked, { ...opciones, veil: { veil: velo, color: [230, 236, 255], texture: nube, offset: [deriva, 0] } });
+jugador.overVeil = true;                   // su silueta, siempre por delante del velo
+```
+
+**Qué falta.** Cada trozo de vóxeles (16 x 16) del horneado tiene un estado (`Baked.veilState`): 0 listo, 1 sin
+generar, 2 sin hornear.
+- `LiveWindow` lo lleva sola. Lo que entra al correrse la ventana entra sin generar (lo corre `shiftBakedJob` con la
+  imagen). Al escribirse un trozo, sus trozos de vóxeles pasan a sin hornear, en todos los giros. La carga por la cola
+  (`preload: 'queue'`) empieza con todo sin generar; `bakeFirst: 'view'`, con lo de fuera del núcleo sin hornear;
+  girar con fundido (`turnTo`) deja el núcleo listo y lo demás sin hacer hasta que `turn-rest` lo marca.
+- Al correrse, lo borrado (los vóxeles que salen y su contorno) deja a la vista lo que tenían detrás sin pintar hasta
+  el rehorneado del borde nuevo. Los trozos listos cuyo recuadro de pantalla toca lo borrado pasan a sin hornear.
+- Uno sin hornear queda listo cuando no le queda nada por pintar: ni cambios sin encolar
+  (`changedAfter(c, baked.version)`) ni un recuadro suyo en la cola (`pendingPlans` con ficha de recuadro,
+  `RECT_TOKENS`). El cielo y las luces no cuentan: lo que tapa el velo es el negro, no la luz.
+- Lo editado (picar, poner) no pasa nunca por aquí: ya estaba listo, y no sale velo por cavar.
+- Quien no use `LiveWindow` lo apunta con `markVeil(baked, trozos, estado, soloDesde?)` o `markVeilAll`.
+
+**La máscara.** `veilMask(baked)` da por baldosa de `VEIL_TILE` (16) píxeles de la imagen 0, 1 o 2. Cada trozo que
+falta tapa su recuadro de pantalla: el trozo con la altura de lo que tiene, o hasta `topZ` si está sin generar.
+- Los estados se resuelven solo si cambió algo que puede dejar listo un trozo: el estado, lo publicado, la cola, la
+  versión del horneado o un corrimiento. Escribir vóxeles no deja listo nada, así que el reloj de los vóxeles no cuenta.
+- Las baldosas van por cuentas: cuántos trozos sin generar y cuántos sin hornear tapan cada una. Al cambiar el estado o
+  la altura de un trozo se quita lo suyo de antes y se pone lo de ahora. Van por índice de trozo y en la posición de ese
+  índice, así que tras un corrimiento siguen cuadrando sin rehacerlas.
+- La altura de cada trozo se mide una vez por versión de datos.
+- Un cuadro sin cambios devuelve la misma máscara sin recorrer nada ni pedir memoria.
+
+**El velo.** `Veil.step(baked)`, una vez por cuadro. Por baldosa, `amount` (0..255):
+- una tapada sube a 255 de golpe;
+- una que queda lista baja a 0 en `openFrames` cuadros.
+
+No lee el reloj: a 6x abre en los mismos cuadros, más lento en tiempo real. Sigue a la imagen al correrse la ventana
+(`amount` y `origin`, para que la textura vaya pegada al mundo). Memoria nueva solo si cambia el tamaño de la imagen.
+
+**Al componer** (`Frame2DOptions.veil`), igual en la CPU y la GPU, encima de todo (también de las entidades, el agua y
+los efectos):
+- `c`: lo de la baldosa del píxel, o la bilineal entera de `amount` entre los centros de las baldosas si es más. Una
+  baldosa tapada es velo hasta su mismo borde (la bilineal sola bajaba a la mitad en el borde con una lista, y asomaba
+  lo de debajo donde la textura es poco densa); el borde blando sale solo hacia fuera, sobre las listas.
+- `t`: el alfa de `texture` (se repite) en el píxel `(x, y) + origin + offset` de la imagen. Sin textura, una trama
+  de Bayer 4 x 4.
+- Si `c > 255 - t`, el píxel es velo, opaco: `floor((rgb * color + 127) / 255)`. Así el alfa de la textura es la
+  densidad (lo más denso es lo último en irse), su rgb el tono, y `color` lo tiñe en cada cuadro (de noche, con el
+  clima).
+- Las entidades con `overVeil` hacen hueco con su silueta (el alfa de su sprite), las tape algo o no. Como mucho
+  `MAX_VEIL_HOLES` (4).
+- Sin el campo, con `null` o con un velo sin nada tapado, el cuadro es el de siempre, byte a byte.
+
+**Lo que cuesta.** En `app/viva.html` (andando 120 s a 6x, GPU, 9 x 11 trozos: ~6300 trozos de vóxeles), con
+`?carga=24`, `Veil.step` (la máscara y el velo) cuesta de media 0,21-0,23 ms por cuadro, con p95 0,7-0,8 ms y máximo
+15 ms (sin mirar aún en qué cuadro). Sin el velo (`veil` sin poner), el cuadro es el de 486de74: p50 12,6 ms en las dos
+en la misma tanda, y la GPU 1,6-1,7 ms contra 1,7-1,8. Con el velo, en dos pasadas pareadas: p95 29 ms contra 25, y
+401-432 cuadros de más de 25 ms contra 350-354 (la GPU, 2,0-2,1 ms contra 1,8-1,9). La primera versión, que rehacía las
+baldosas y medía las alturas de todos los trozos que faltan cada vez, costaba 7,4 ms de media. Al componer, en la GPU es
+una lectura más en el pase final; en la CPU, un pase por píxel solo si hay algo tapado.
+
+**Pruebas.**
+- `test/velo.test.ts`, andando con la ventana viva (en el giro 0 y con un giro más vivo), cargando por la cola, con
+  `bakeFirst` y girando con fundido:
+  - en ningún cuadro hay un píxel distinto del de una ventana hecha de nuevo ahí (qué vóxel y qué cara) fuera de una
+    baldosa tapada;
+  - cada trozo que queda listo ya está pintado.
+- El oráculo, escenas "velo de carga": los 4 giros, con trama, sin luces con fondo transparente, con niebla, cielo y
+  corte, y con clima y hojas. Los píxeles que pinta el velo o destapa el hueco dan el mismo byte en la CPU y la GPU
+  (`loadVeilDiffer` 0).
+
 ## Lo que flota
 
 `state.floaters` (`src/world/floaters.ts`) mueve cosas que flotan en el agua: nenúfares, hojas, maderas. Cada

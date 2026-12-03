@@ -1190,6 +1190,8 @@ export interface Entity {
   // Fantasma: ya no es de la partida (un objeto que se durmió y sigue dibujado hasta que se vea su rehorneado). Lleva
   // la versión del mundo a partir de la cual sobra; no entra en la instantánea ni en la huella (objects.dropGhosts)
   ghost?: number;
+  // Por delante del velo de carga (veil.ts): su silueta no se tapa nunca (el personaje que sigue la cámara). Solo aspecto
+  overVeil?: boolean;
 }
 
 // Las entidades del mundo: un array (se recorre y se busca como siempre) con add / move / remove

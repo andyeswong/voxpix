@@ -49,6 +49,7 @@ import type { Yaw } from './edit';
 import { generateRegion, type RegionSpec, type GeneratedRegion } from './regiongen';
 import { bakeWorld, bakeWorldJob, shiftBakedJob, rebakeJobs, rebakeChangedJobs, cancelRebakes, chunksInScreen, wrapJob, type RemoteRects, SKY_RAYS, LIGHT_PRIORITY, type Baked, type ShiftJob, type ViewJob, type RebakeShape } from './bake';
 import { WorldView, ViewCamera, type Quarter, type WorldViewOptions } from './view';
+import { veilState, markVeil, markVeilAll, VEIL_READY, VEIL_MISSING, VEIL_UNBAKED } from './veil';
 import type { WaterLayer } from './water';
 
 export type Trozo = readonly [number, number];
@@ -203,6 +204,10 @@ export class LiveWindow {
       // (lo que se ve primero: el giro que se enseña, el 0; los demás de quarters, enteros)
       const baked = q === 0 && opts.bakeFirst === 'view' && opts.viewport && opts.preload !== 'queue' ? this.bakeCore(view) : bakeWorld(view.bakeable(), { topZ: this.store.zMax + 1, ...(opts.bake ?? {}) });
       this.views.set(q, { view, baked });
+      // El velo de carga: con la carga por la cola, nada escrito aún; con bakeFirst, lo de fuera del núcleo por hornear
+      veilState(baked);
+      if (opts.preload === 'queue') markVeilAll(baked, VEIL_MISSING);
+      else if (q === 0 && opts.bakeFirst === 'view' && opts.viewport) markVeilAll(baked, VEIL_UNBAKED);
     }
     this.startup.bakeMs = Math.round(performance.now() - t1);
   }
@@ -478,6 +483,13 @@ export class LiveWindow {
       baked.version = V1;
       this.views.set(q, { view, baked });
       this.quarter = q;
+      // El velo de carga del giro nuevo: el núcleo listo; lo demás, sin hacer hasta que turn-rest lo copie y lo marque (y
+      // lo que la ventana aún no escribió, sin generar)
+      markVeilAll(baked, VEIL_MISSING);
+      markVeil(baked, inCore, VEIL_READY);
+      for (let ty = this.ty0; ty < this.ty0 + this.o.ny; ty++) for (let tx = this.tx0; tx < this.tx0 + this.o.nx; tx++) {
+        if (!this.loaded.has(`${tx},${ty}`)) markVeil(baked, this.trozoChunks(view, baked, [tx, ty]), VEIL_MISSING);
+      }
       // La vista que se suelta: su rehorneado en la cola (recuadros, cielo, luces) acaba sin hacer nada. Si no, se quedaba
       // en la cola, que no lo alcanza con giros seguidos, y guardaba su imagen y su copia girada (~220 MB por giro con 11 x 13)
       let released: Baked | undefined;
@@ -505,6 +517,7 @@ export class LiveWindow {
           const c = rest[r]!;
           if (rotated && !first.has(c)) rotated.copyRotatedChunk(src, q, toWorld(c));
           vs.touch(c);
+          if (this.loadedView(view, c)) markVeil(baked, [c], VEIL_UNBAKED, VEIL_MISSING);
         }
         if (this.turnRest?.q === q) this.turnRest = null;
         this.pendingRebake = true;
@@ -533,6 +546,30 @@ export class LiveWindow {
   toWorld(x: number, y: number): [number, number] { return [x + this.tx0 * this.T, y + this.ty0 * this.T]; }
   // El trozo del mundo de un punto del mundo
   trozoOf(x: number, y: number): Trozo { return [Math.floor(x / this.T), Math.floor(y / this.T)]; }
+  // Los trozos de vóxeles (de la fuente del horneado de view) del trozo t del mundo, que está en la ventana
+  private trozoChunks(view: WorldView, baked: Baked, t: Trozo): number[] {
+    const src = baked.source, cam = view.camera, out: number[] = [];
+    const [ax, ay] = this.toLocal(t[0] * this.T, t[1] * this.T), [bx, by] = this.toLocal((t[0] + 1) * this.T - 1, (t[1] + 1) * this.T - 1);
+    const [p0x, p0y] = cam.cellToView(ax, ay), [p1x, p1y] = cam.cellToView(bx, by);
+    const X0 = Math.max(0, Math.floor(Math.min(p0x, p1x) / CHUNK)), X1 = Math.min(src.cols - 1, Math.floor(Math.max(p0x, p1x) / CHUNK));
+    const Y0 = Math.max(0, Math.floor(Math.min(p0y, p1y) / CHUNK)), Y1 = Math.min(src.rows - 1, Math.floor(Math.max(p0y, p1y) / CHUNK));
+    for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) out.push(y * src.cols + x);
+    return out;
+  }
+  // ¿Está escrito el trozo del mundo donde cae el trozo de vóxeles c de la fuente de view?
+  private loadedView(view: WorldView, c: number): boolean {
+    const cols = view.static.cols, [x, y] = view.camera.cellToWorld((c % cols) * CHUNK, Math.floor(c / cols) * CHUNK);
+    const [wx, wy] = this.toWorld(x, y);
+    return this.isLoaded(this.trozoOf(wx, wy));
+  }
+  // El velo de carga al escribirse el trozo t: en cada giro, de sin generar a sin hornear (las copias giradas se ponen al
+  // día antes: si no, el trozo quedaría listo sin que su copia hubiera cambiado)
+  private veilWritten(t: Trozo): void {
+    for (const { view, baked } of this.views.values()) {
+      if (view.copied) view.frame();
+      markVeil(baked, this.trozoChunks(view, baked, t), VEIL_UNBAKED, VEIL_MISSING);
+    }
+  }
   // ¿Está escrito el trozo (y se puede leer)?
   isLoaded(t: Trozo): boolean { return this.loaded.has(`${t[0]},${t[1]}`); }
   // Cuántas veces la ventana saltó (el objetivo apareció fuera de ella)
@@ -791,9 +828,9 @@ export class LiveWindow {
       // Lo escribe el juego
       let job: { run(deadline: number): boolean } | void | null = null;
       return { run: (deadline: number) => {
-        if (job === null) { job = this.o.fill!(t, this.ctx(t)); if (!job) { this.loaded.add(`${tx},${ty}`); return true; } }
+        if (job === null) { job = this.o.fill!(t, this.ctx(t)); if (!job) { this.loaded.add(`${tx},${ty}`); this.veilWritten([tx, ty]); return true; } }
         if (!job!.run(deadline)) return false;
-        this.loaded.add(`${tx},${ty}`);
+        this.loaded.add(`${tx},${ty}`); this.veilWritten([tx, ty]);
         return true;
       } };
     }
@@ -823,7 +860,7 @@ export class LiveWindow {
       }
       if (after === undefined) { after = this.o.onLoad?.(t, this.ctx(t, prep.cells)) ?? null; if (after && performance.now() >= deadline) return false; }
       if (after && !after.run(deadline)) return false;
-      this.loaded.add(`${tx},${ty}`);
+      this.loaded.add(`${tx},${ty}`); this.veilWritten([tx, ty]);
       return true;
     } };
     let region: GeneratedRegion | null = null;
@@ -836,7 +873,7 @@ export class LiveWindow {
       if (!stamped) { if (!stamp.run(deadline)) return false; stamped = true; }
       if (after === undefined) { after = this.o.onLoad?.(t, this.ctx(t, region!)) ?? null; if (after && performance.now() >= deadline) return false; }
       if (after && !after.run(deadline)) return false;
-      this.loaded.add(`${tx},${ty}`);
+      this.loaded.add(`${tx},${ty}`); this.veilWritten([tx, ty]);
       return true;
     } };
   }

@@ -32,6 +32,7 @@ import type { RegionSpec } from '../../../src/world/regiongen';
 import type { ViewJob, RectOut } from '../../../src/world/bake';
 import maiaFile from '../../../models/maia/maia.json';
 import { frame2DParts, type Frame2DOptions } from '../../../src/world/frame2d';
+import { Veil, VEIL_TILE } from '../../../src/world/veil';
 import { SectionPainter, sectionAround, crossWindow } from '../../../src/world/section';
 import { AgentHost, installAgent } from '../../../src/agent/agent';
 import * as bakeMod from '../../../src/world/bake';
@@ -195,6 +196,10 @@ void (async () => {
   const SECCION = Number(q.get('seccion') ?? 0), RAFAGA = Number(q.get('rafaga') ?? 0), SECZ = Number(q.get('seccionz') ?? 0), CRUZ = Number(q.get('cruz') ?? 0), RADIO = Number(q.get('radio') ?? 40), BORDE = Number(q.get('borde') ?? 0);
   let veloMax = 0;                                       // (para medir) el máximo de píxeles con velo de la capa
   const VELO = q.get('velo') === null ? null : Number(q.get('velo')), VELOZ = Number(q.get('veloz') ?? 8), VELOCARAS = q.get('velocaras') === '1';
+  // ?carga=N: el velo de carga (veil.ts) abriendo en N cuadros, con trama. Mide lo que cuesta su paso por cuadro
+  // (Veil.step: la máscara y el velo) y cuenta los cuadros con algo tapado en la vista
+  const CARGA = Number(q.get('carga') ?? 0), cargaVeil = CARGA ? new Veil(CARGA) : null, cargaMs: number[] = [];
+  let cargaTapados = 0, cargaCuadros = 0, cargaMax = 0;
   let sinHornear = 0, sinHornearPrimero = -1, muestras = 0;
   const captura: { primero?: string; final?: string; finalA?: number } = {}, CAPTURA = q.get('captura') === '1';
   let nextBurst = 2000;
@@ -421,6 +426,22 @@ void (async () => {
       o.weather = { weather: meteo, tick, origin: [win.tx0 * T, win.ty0 * T], camera: win.view.camera, sway: CLIMA.has('viento') ? 1 : 0, waves: CLIMA.has('agua') ? 1 : 0, fall: CLIMA.has('cae') ? { max: 600 } : null, solid: win.store, cover: CLIMA.has('suelo'), ...(q.get('ritmo') ? { rate: { tables: Number(q.get('ritmo')!.split(',')[0]), fall: Number(q.get('ritmo')!.split(',')[1]) } } : {}), sunlight: CLIMA.has('sol') ? daySun(0.4) : null };
     }
     if (HIELO !== null) o.ice = { mix: HIELO, reach: 12 };
+    if (cargaVeil) {
+      const tv = performance.now();
+      cargaVeil.step(win.baked);
+      cargaMs.push(performance.now() - tv);
+      o.veil = { veil: cargaVeil, color: [200, 206, 222] };
+      // (baldosas de la vista con algo de velo)
+      cargaCuadros++;
+      if (cargaVeil.any) {
+        let n = 0;
+        const v = cargaVeil, i0 = Math.max(0, Math.floor(o.vx / VEIL_TILE)), i1 = Math.min(v.cols - 1, Math.floor((o.vx + VW - 1) / VEIL_TILE));
+        const j0 = Math.max(0, Math.floor(o.vy / VEIL_TILE)), j1 = Math.min(v.rows - 1, Math.floor((o.vy + VH - 1) / VEIL_TILE));
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (v.amount[j * v.cols + i]) n++;
+        if (n) cargaTapados++;
+        cargaMax = Math.max(cargaMax, n / ((i1 - i0 + 1) * (j1 - j0 + 1)));
+      }
+    }
     compositor.frame(win.view.frame(), win.baked, o);
     const t4b = performance.now();
     if (CPUGPU && water && frameNo % CPUGPU === 0 && frames.length > 60) {
@@ -575,6 +596,7 @@ void (async () => {
       captura: CAPTURA ? { iguales: !!captura.final && captura.primero === captura.final, finalA: captura.finalA ?? null, primero: captura.primero ?? null, final: captura.final ?? null } : null,
       arranque: { ...boot, ventanaPorDentro: win.startup, horneado: win.baked.ms }, adelantados: budget.starvedRuns, cielo: win.baked.skyStats ? { ...win.baked.skyStats, ms: Math.round(win.baked.skyStats.ms) } : null, viewPending, seccion: SECCION ? { frames: secFrames, sinPintar: secUnready, pct: +(100 * secUnready / Math.max(1, secFrames)).toFixed(1), pintadas: painter?.painted ?? 0, velo: veloMax, avances: secMoves, tiradas: painter?.resets ?? 0, porque: secWhy, rachas: { n: secRuns.length, max: Math.max(0, ...secRuns), media: +(secRuns.reduce((a, r) => a + r, 0) / Math.max(1, secRuns.length)).toFixed(2), p95: [...secRuns].sort((a, r) => a - r)[Math.floor(0.95 * Math.max(0, secRuns.length - 1))] ?? 0, hist: secRuns.reduce((h: Record<string, number>, r) => { const k = r <= 2 ? '1-2' : r <= 5 ? '3-5' : r <= 10 ? '6-10' : '>10'; h[k] = (h[k] ?? 0) + 1; return h; }, {}) } } : null, over25By, picos, uploads, slowCompose: { n: slowCompose.length, primeros: slowCompose.slice(0, 20) }, worst, esperas: esperas.slice(0, 20), ringHoles, ringOut, ringUnloaded, posHist, negro, queueByKind: Object.fromEntries([...byKind].map(([k, v]) => [k, { ms: Math.round(v.ms), calls: v.calls }])),
       over25perMin: +(f.filter((v) => v > 25).length / (SECONDS / 60)).toFixed(1), shifts, holes,
+      carga: cargaVeil ? { stepMs: (() => { const s3 = [...cargaMs].sort((u, v) => u - v), g = (k: number) => s3.length ? +s3[Math.floor(k * (s3.length - 1))]!.toFixed(3) : 0; return { p50: g(0.5), p95: g(0.95), max: g(1), media: +avg(cargaMs).toFixed(3) }; })(), cuadros: cargaCuadros, tapados: cargaTapados, maxVista: +cargaMax.toFixed(3) } : null,
       fases: Object.fromEntries(Object.entries(fases).map(([k, v]) => [k, { m: +avg(v).toFixed(2), p95: pq(v, 0.95) }])),
       agua: water ? {
         pasoMs: { p50: pq(agua.pasoMs, 0.5), p95: pq(agua.pasoMs, 0.95), max: pq(agua.pasoMs, 1) },

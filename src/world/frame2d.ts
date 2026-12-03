@@ -15,6 +15,7 @@ import { sunLook, sunAmount, sunQ, type SunLook, type SunField } from './sunligh
 import { swaySources, swayTable, aquaticMask, bareOf, SWAY_FILL } from './sway';
 import { tintTable, shownCode, voxelAtKey, tintPixel, type PaletteTint } from './tint';
 import { iceLook, type IceOptions } from './waterlook';
+import { applyVeil, MAX_VEIL_HOLES, type VeilFrame, type VeilHole } from './veil';
 import { sectionLayer, secIdx, sectionAt, windowBorderSpans, type SectionCut, type SectionLayer } from './section';
 
 export interface Frame2DOptions {
@@ -65,6 +66,9 @@ export interface Frame2DOptions {
   tint?: PaletteTint | null;
   // El hielo sobre el agua en reposo (waterlook.ts, IceOptions): cuaja primero lo poco hondo, con mezcla 0..1. Solo vista
   ice?: IceOptions | null;
+  // El velo de carga (veil.ts): tapa lo que falta de la imagen (sin generar o sin hornear) con la nube del juego, encima
+  // de todo salvo las entidades con overVeil. null o sin campo: el cuadro de siempre, byte a byte
+  veil?: VeilFrame | null;
 }
 
 // La capa de sección de unas opciones (o null), guardada por horneado: se rehace si cambia la caja o la imagen
@@ -207,7 +211,27 @@ export function frame2D(state: RenderState, b: Baked, o: Frame2DOptions): Uint8C
   if (o.fog) applyFog(out, depth, b, o);
   if (o.background === 'transparent') clearTransparent(out);
   if (o.section || o.sectionLayer) { applyGhost(out, depth, state, b, o); drawSectionBorder(out, sectionFor(b, o), o); }
+  if (o.veil?.veil.any) applyVeil(out, o.veil, o, veilHoles(state, b, o));
   return out;
+}
+
+// Los huecos del velo de carga: las entidades con overVeil que caen en la vista (como mucho MAX_VEIL_HOLES, en el orden
+// de la lista), con su sprite en coordenadas de la vista. Lo mismo en la CPU y la GPU
+// (la lista y sus fichas se reutilizan: nada nuevo por cuadro)
+const holeList: VeilHole[] = [];
+const holePool: VeilHole[] = [];
+export function veilHoles(state: RenderState, b: Baked, o: Frame2DOptions): VeilHole[] {
+  holeList.length = 0;
+  for (const e of state.entities) {
+    if (!e.overVeil) continue;
+    const d = entitySprite(b, e, o);
+    if (!onView(d, o)) continue;
+    const h = holePool[holeList.length] ??= { x: 0, y: 0, w: 0, h: 0, rgba: d.img.rgba, e };
+    h.x = d.offX - o.vx; h.y = d.offY - o.vy; h.w = d.img.width; h.h = d.img.height; h.rgba = d.img.rgba; h.e = e;
+    holeList.push(h);
+    if (holeList.length >= MAX_VEIL_HOLES) break;
+  }
+  return holeList;
 }
 
 // La mezcla del velo (SectionGhost.alpha) en pasos de 1/256, como la niebla: la misma cuenta, exacta, en la CPU y la GPU
