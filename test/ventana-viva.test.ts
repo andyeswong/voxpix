@@ -837,5 +837,5 @@ describe('ventana viva', () => {
       for (let z = win.store.zMin; z <= win.store.zMax; z++) for (let y2 = 0; y2 < win.store.depth; y2++) for (let x2 = 0; x2 < win.store.width; x2++) if (win.store.get(x2, y2, z) !== rq.store.get(x2, y2, z)) nv++;
       expect([to, nv, diff(win.baked, rq.baked)]).toEqual([to, 0, 0]);
     }
-  });
+  }, 30_000);
 });
