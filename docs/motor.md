@@ -1967,7 +1967,9 @@ una lectura más en el pase final; en la CPU, un pase por píxel solo si hay alg
     baldosa tapada;
   - cada trozo que queda listo ya está pintado.
 - El oráculo, escenas "velo de carga": los 4 giros, con trama, sin luces con fondo transparente, con niebla, cielo y
-  corte, y con clima y hojas. Los píxeles que pinta el velo o destapa el hueco dan el mismo byte en la CPU y la GPU
+  corte, con clima y hojas, y con una textura de 264 x 264 con la deriva puesta para caer en múltiplos exactos de su
+  tamaño. En la GPU, `floor(a / b)` en float32 se quedaba una por debajo en algunos múltiplos exactos (1848 / 264): el
+  texel 264, fuera de la textura, con alfa 0, dejaba líneas de 1 px sin velo. `floorDiv` lo corrige con enteros. Los píxeles que pinta el velo o destapa el hueco dan el mismo byte en la CPU y la GPU
   (`loadVeilDiffer` 0).
 
 ## Lo que flota

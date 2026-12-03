@@ -115,7 +115,9 @@ interface Scenario {
   // El velo de carga (Frame2DOptions.veil): un bloque de trozos alrededor del jugador sin generar, con los del oeste ya
   // listos y abriéndose (a medio abrir: bordes blandos, y baldosas tapadas junto a listas). tex: con una textura de nube
   // hecha aquí (si no, Bayer); hole: el jugador con overVeil; frames: cuadros desde que quedaron listos los del oeste
-  velo?: { tex?: boolean; hole?: boolean; frames?: number; color?: [number, number, number] };
+  // (big: textura de 264 x 264, que no es potencia de dos, con la deriva puesta para que en la vista caigan u = 1848 = 7 x 264 y
+  // v = 528 = 2 x 264: donde la división en float32 de la GPU se quedaba una por debajo)
+  velo?: { tex?: boolean; big?: boolean; hole?: boolean; frames?: number; color?: [number, number, number] };
   veg?: boolean;          // con vegetación (vegetate): follaje con luz horneada y dinámica, y sumergido en el lago
   glass?: boolean;        // con mamparas de vidrio (glaze) alrededor de la salida
   highlight?: (w: World) => [number, number, number, number, number, number];   // resaltar esa caja del mundo
@@ -587,6 +589,7 @@ SCENARIOS.push({ name: 'hojas que caen, la ventana corrida y vuelta', theme: 'me
 // El hielo sobre el agua en reposo (Frame2DOptions.ice), desde la orilla: en el lago con pisotones (lo que se mueve también es cuenca), en los 4
 // giros, con el rizado, con el sol, con nieve y bajo el cielo, sin luces, con corte, en un mundo alto y con la ventana corrida
 for (const q of [0, 1, 2, 3] as Quarter[]) SCENARIOS.push({ name: `velo de carga, giro ${q}`, theme: 'medieval', pos: [172, 170], quarter: q, ticks: 120, velo: { tex: true, hole: true, frames: 3 } });
+for (const q of [0, 1] as Quarter[]) SCENARIOS.push({ name: `velo de carga con textura de 264 (múltiplos exactos), giro ${q}`, theme: 'medieval', pos: [172, 170], quarter: q, ticks: 120, velo: { big: true, hole: true, frames: 3 } });
 SCENARIOS.push({ name: 'velo de carga con trama (sin textura)', theme: 'medieval', ticks: 120, velo: { frames: 5, color: [60, 64, 90] } });
 SCENARIOS.push({ name: 'velo de carga sin luces y fondo transparente', theme: 'medieval', ticks: 120, lights: false, clearBg: true, velo: { tex: true, hole: true, frames: 2 } });
 SCENARIOS.push({ name: 'velo de carga con niebla, cielo y corte', theme: 'medieval', cave: true, fog: true, pos: [172, 170], ticks: 120, section: { width: 64, painter: true, z: 1 }, velo: { tex: true, hole: true, frames: 4 } });
@@ -864,7 +867,17 @@ async function run(): Promise<void> {
         }
         texture = { w, h, rgba };
       }
-      o = { ...o, veil: { veil: vv, color: sc.velo.color ?? [230, 236, 255], texture, offset: [5, -3] } };
+      let offset: [number, number] = [5, -3];
+      if (sc.velo.big) {
+        const w = 264, h = 264, rgba = new Uint8Array(w * h * 4);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const q = (y * w + x) * 4, n = (x * 37 + y * 91) % 256;
+          rgba[q] = 190 + (n % 60); rgba[q + 1] = 200 + ((n >> 2) % 50); rgba[q + 2] = 210 + ((n >> 3) % 40); rgba[q + 3] = 96 + (n % 160);
+        }
+        texture = { w, h, rgba };
+        offset = [1848 - (o.vx + 40) - vv.origin[0], 528 - (o.vy + 30) - vv.origin[1]];
+      }
+      o = { ...o, veil: { veil: vv, color: sc.velo.color ?? [230, 236, 255], texture, offset } };
     }
     if (sc.prepared && !prep) prep = gpu.prepareJob(b);
     if (prep) { let n = 0; while (!prep.run(-Infinity)) if (++n > 100000) throw new Error('la subida por partes no acaba'); }

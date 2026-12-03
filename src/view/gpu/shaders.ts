@@ -833,7 +833,14 @@ vec3 veilLight(ivec2 t, ivec2 s, vec4 gg, out float sunS) {
   return total * ct;
 }
 
-int floorDiv(int a, int b) { return int(floor(float(a) / float(b))); }
+// floor(a / b) para b > 0, exacto: la división en float32 puede quedarse una por debajo en un múltiplo exacto (con una textura
+// de 264, 1848 / 264 daba 6,999...: el texel 264, fuera de la textura, con alfa 0), y se corrige con enteros
+int floorDiv(int a, int b) {
+  int q = int(floor(float(a) / float(b)));
+  int r = a - q * b;
+  if (r >= b) q++; else if (r < 0) q--;
+  return q;
+}
 int veilAmt(int i, int j) { return int(texelFetch(uVeilAmt, ivec2(clamp(i, 0, uVeilTiles.x - 1), clamp(j, 0, uVeilTiles.y - 1)), 0).r); }
 bool loadVeilAt(ivec2 t, out vec3 col) {
   ivec2 s = t + uView;
