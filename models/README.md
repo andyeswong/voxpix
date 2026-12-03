@@ -9,6 +9,7 @@ the same file, byte for byte.
 | Example | What it is | What it shows | Size (voxels) | Source |
 |---|---|---|---|---|
 | `enano/enano.voxpix.json`, `enano/enano-b.voxpix.json` | A dwarf miner with a pickaxe, in two variants (A: two-layer gold helmet; B: one-layer iron helmet with a narrow gold band) | A character built only with the API: palette ramps (one emissive, the head lamp), animation clips (`quieto` 2 frames, `andar` 5, `atacar` 4) with a rig of moving parts, a variant switch, `vp.save()` to a version 3 `.voxpix.json` | 6 x 6 x 14 (A), 6 x 6 x 13 (B) | `scripts/enano.js` |
+| `enano-buscavetas/enano-buscavetas.voxpix.json`, `enano-buscavetas/enano-buscavetas-sin-mochila.voxpix.json` | A dwarf prospector with a big backpack: green hood, red beard with two braids, green tunic, harness, belt with pouches, boots; on the back a canvas sack, a bedroll, a pickaxe and a brass lantern | A character whose collision body and gear come apart by ramp name: the body (every ramp not named `mochila...`) fits 6 x 6 in every frame of every clip, and the backpack ramps (one emissive, the lantern) sit behind and beside it; tones painted one step above the colour meant to show, because the renderer darkens the face towards the camera. Same clips as the miner (`quieto`, `andar`, `atacar`), with the backpack as a rig part that bobs when walking. The file without the backpack comes from the same script | body 6 x 5 x 15; with the backpack 8 x 7 x 15 | `scripts/enano-buscavetas.js` |
 | `flores/flores.voxset.json` | Three flower blocks: red, yellow, white | A block set (`newSet`, `addBlock`, `saveSet`) with ramps of material `follaje`: blocks that are not solid and let light through | 3 blocks of 8 x 8 x 8 | `scripts/flores.js` |
 | `medieval/medieval.voxset.json` | Twelve medieval blocks: iron and gold ore, cobblestone, planks, sand, workbench, furnace (off and lit), chest (closed and open), ladder, bone | Block textures painted with a deterministic hash (ore specks, plank seams, cobblestone courses), an emissive ramp (the lit furnace), non-solid blocks (ladder, bone), and ramps meant to be appended to another set's palette | 12 blocks of 8 x 8 x 8 | `scripts/bloques-medievales.js` |
 | `objetos/objetos.voxset.json` | Hand-held items: a stick, wooden/stone/iron pickaxes and swords, iron and gold ingots | Items kept in a block set so their icons come from `iconSheet`, with a grip point per item (`OBJETOS_GRIP`) for holding them in a hand | 9 items in cubes of 8 x 8 x 8 | `scripts/objetos.js` |
@@ -31,6 +32,8 @@ The scripts run in the editor page and return the file as an object.
    - from a tool (CDP, Playwright), evaluate its source with `awaitPromise: true` and `returnByValue: true`.
    For the dwarf, `scripts/enano.js` returns a promise. Set `window.__enanoVariante = 'B'` first for variant B (unset
    for A).
+   For the prospector, `scripts/enano-buscavetas.js` returns the file; set `window.__enanoSinMochila = true` first for
+   the one without the backpack.
 3. The file is `JSON.stringify(result)`, with no trailing newline. In the console, `copy(JSON.stringify(result))`
    puts it on the clipboard (`result` being the value the script returned, e.g. `$_`).
 4. Compare: write it over the model and run `git diff --exit-code models/<example>/`. It must show no change.
@@ -38,6 +41,7 @@ The scripts run in the editor page and return the file as an object.
 | Script | Writes |
 |---|---|
 | `scripts/enano.js` | `enano/enano.voxpix.json` (variant A), `enano/enano-b.voxpix.json` (variant B) |
+| `scripts/enano-buscavetas.js` | `enano-buscavetas/enano-buscavetas.voxpix.json`, `enano-buscavetas/enano-buscavetas-sin-mochila.voxpix.json` (with `window.__enanoSinMochila = true`) |
 | `scripts/flores.js` | `flores/flores.voxset.json` |
 | `scripts/bloques-medievales.js` | `medieval/medieval.voxset.json` |
 | `scripts/objetos.js` | `objetos/objetos.voxset.json` |
@@ -69,3 +73,7 @@ Checked on 2026-11-16: every file above regenerates byte for byte.
 `test/enano.test.ts`, `test/flores.test.ts`, `test/bloques-medievales.test.ts`, `test/objetos-mano.test.ts`,
 `test/mochila.test.ts` and `test/corazones.test.ts` load these files and check what each example promises (ids, which
 blocks are solid or emissive, boxes, clips, grips, the backpack's flap and buckle, the hearts' halves read at 8 px).
+Those live in the engine repository, [VoxPix Engine](https://github.com/andyeswong/voxpix-engine), with the files.
+`test/enano-buscavetas.test.ts`, here, checks the prospector: clips, the body within 6 x 6 and 15 high in every
+frame, the backpack behind and beside it with an emissive lantern, and the file without the backpack being the same
+body frame by frame.
