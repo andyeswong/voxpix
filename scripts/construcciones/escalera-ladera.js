@@ -59,14 +59,15 @@
   };
 
   // Los peldaños (x -4..3). Cada uno: la huella, una losa de 2 (las dos capas de arriba), y debajo la obra. Donde
-  // hay subida, la fila de delante de la losa es el canto, en piedra clara (de frente se ve #727784), y la cara de
+  // hay subida, la fila de delante es el canto, de 3 de alto (la losa y uno más), en piedra clara (de frente se ve #727784), y la cara de
   // delante de debajo es la contrahuella, un tono más oscura (de frente #3e4049). La huella, losas partidas a lo ancho
   for (let y = -20; y <= 19; y++) {
     const c = cellOf(y), t = TOPS[c], ly = (y + 20) & 7;
     const rises = c === 0 || TOPS[c - 1] < t;
     for (let x = -4; x <= 3; x++) for (let z = 0; z < t; z++) {
       let m;
-      if (z >= t - 2) {
+      if (rises && ly === 0 && z >= t - 3) m = 'piedra:4';                    // el canto, de 3 de alto
+      else if (z >= t - 2) {
         if (rises && ly === 0) m = 'piedra:4';                                  // el canto
         else if (x === -1 || (ly === 4 && !rises)) m = 'piedra:2';              // juntas de las losas
         else m = hash(x, y, z, 17) < 250 ? 'piedra:4' : 'piedra:3';
@@ -78,11 +79,14 @@
   // Musgo, poco: alguna mata en las puntas de algún canto
   for (const [x, c] of [[-4, 0], [3, 1], [-4, 3]]) put(x, c * 8 - 20, TOPS[c] - 1, 'hierba:3');
 
-  // Los muretes (x -7..-5 y 4..6): de obra desde el suelo, de y -12 al final, hasta z 21, con el remate de dos capas
-  // (z 22..23) en piedra clara que vuela uno hacia fuera (x -8 y 7)
-  for (const [x0, x1, xo] of [[-7, -5, -8], [4, 6, 7]]) {
-    box(x0, -12, 0, x1, 19, 21, st);
-    box(Math.min(x0, xo), -12, 22, Math.max(x1, xo), 19, 23, (x, y, z) => (z === 23 || hash(x, y, z, 19) < 600 ? 'piedra:4' : 'piedra:3'));
+  // Los muretes (x -7..-5 y 4..6), de obra desde el suelo, de y -12 al final, escalonados como los peldaños: en cada
+  // fila de celdas suben 5 por encima de la huella (z 20 sobre las de 16) y, sobre las de 24, a ras (no cabe más). El
+  // remate, de dos capas en piedra clara que vuela uno hacia fuera (x -8 y 7), sigue los escalones
+  const wallTop = (y) => Math.min(23, TOPS[cellOf(y)] + 4);
+  for (const [x0, x1, xo] of [[-7, -5, -8], [4, 6, 7]]) for (let y = -12; y <= 19; y++) {
+    const w = wallTop(y);
+    box(x0, y, 0, x1, y, w - 2, st);
+    box(Math.min(x0, xo), y, w - 1, Math.max(x1, xo), y, w, (x, yy, z) => (z === w || hash(x, yy, z, 19) < 600 ? 'piedra:4' : 'piedra:3'));
   }
 
   // Los pilares de abajo, en las celdas de los lados de la primera fila (y -20..-13): basa de 8 x 8 (z 0..1), fuste
