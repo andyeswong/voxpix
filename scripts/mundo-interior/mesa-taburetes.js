@@ -1,6 +1,6 @@
 // Example of the editor API (window.voxpix): makes models/mundo-interior/mesa-taburetes.voxpix.json.
-// Mesa de tablas con dos taburetes, 12 x 8 x 6 en total: el tablero de 8 x 8 (tablas a lo largo del fondo) sobre
-// cuatro patas metidas hacia dentro y un faldón, y a cada lado un taburete de 3 x 3 x 3 medio metido bajo el vuelo.
+// Mesa de tablas con dos taburetes, 12 x 10 x 6 en total: el tablero de 12 x 8 (tablas a lo largo del fondo) sobre
+// cuatro patas metidas hacia dentro y un faldón, y delante (-y) dos taburetes de 3 x 3 x 3 medio metidos bajo el vuelo.
 (() => {
   const vp = window.voxpix;
   const RAMPS = [
@@ -40,29 +40,31 @@
   const put = (x, y, z, m) => { if (m === null) V.delete(`${x},${y},${z}`); else V.set(`${x},${y},${z}`, [x, y, z, m]); };
   const box = (x0, y0, z0, x1, y1, z1, m) => { for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) put(x, y, z, typeof m === 'function' ? m(x, y, z) : m); };
 
+  // La mesa ocupa y -3..4 y deja delante (y -5..-4) sitio para los taburetes
   // Las patas de la mesa (1 x 1, z 0..3), metidas uno hacia dentro de las esquinas del tablero
-  for (const x of [-3, 2]) for (const y of [-3, 2]) box(x, y, 0, x, y, 3, 'tabla:2');
+  for (const x of [-5, 4]) for (const y of [-2, 3]) box(x, y, 0, x, y, 3, 'tabla:2');
   // El faldón (z 4): un listón de pata a pata por los cuatro lados, un tono más oscuro que el tablero
-  box(-3, -3, 4, 2, -3, 4, 'tabla:2'); box(-3, 2, 4, 2, 2, 4, 'tabla:2');
-  box(-3, -2, 4, -3, 1, 4, 'tabla:2'); box(2, -2, 4, 2, 1, 4, 'tabla:2');
-  // El tablero (z 5, x -4..3, y -4..3): cuatro tablas de 2 de ancho a lo largo de y en dos tonos alternos (2 y 3; la
+  box(-5, -2, 4, 4, -2, 4, 'tabla:2'); box(-5, 3, 4, 4, 3, 4, 'tabla:2');
+  box(-5, -1, 4, -5, 2, 4, 'tabla:2'); box(4, -1, 4, 4, 2, 4, 'tabla:2');
+  // El tablero (z 5, x -6..5, y -3..4): seis tablas de 2 de ancho a lo largo de y en dos tonos alternos (2 y 3; la
   // luz de arriba los sube uno) con alguna veta; la testa de delante, en 3, para que de frente quede un tono por encima
   // del faldón y las patas (en 2)
-  for (let x = -4; x <= 3; x++) for (let y = -4; y <= 3; y++) {
-    const t = Math.floor((x + 4) / 2) % 2 === 0 ? 3 : 2;
+  for (let x = -6; x <= 5; x++) for (let y = -3; y <= 4; y++) {
+    const t = Math.floor((x + 6) / 2) % 2 === 0 ? 3 : 2;
     const grain = hash(x, y, 5, 1) < 140;
     let m = grain ? Math.max(2, t - 1) : t;
-    if (y === -4) m = 3;
+    if (y === -3) m = 3;
     put(x, y, 5, `tabla:${m}`);
   }
-  // Los taburetes (3 x 3 x 3, y -1..1): asiento a z 2 de duramen (madera clara), cuatro patas cortas (z 0..1) en las esquinas
+  // Los taburetes (3 x 3 x 3), delante de la mesa (y -5..-3): su fila de atrás queda bajo el vuelo del tablero.
+  // Asiento a z 2 de duramen (madera clara), cuatro patas cortas (z 0..1) en las esquinas
   const stool = (x0) => {
     // el asiento en duramen:2 (de frente baja a 1, nunca al 0 del contorno); el centro, que solo se ve desde arriba,
     // un tono más oscuro, como el hueco gastado de sentarse
-    box(x0, -1, 2, x0 + 2, 1, 2, (x, y) => (x === x0 + 1 && y === 0 ? 'duramen:1' : 'duramen:2'));
-    for (const [dx, dy] of [[0, -1], [2, -1], [0, 1], [2, 1]]) box(x0 + dx, dy, 0, x0 + dx, dy, 1, 'tabla:2');
+    box(x0, -5, 2, x0 + 2, -3, 2, (x, y) => (x === x0 + 1 && y === -4 ? 'duramen:1' : 'duramen:2'));
+    for (const [dx, y] of [[0, -5], [2, -5], [0, -3], [2, -3]]) box(x0 + dx, y, 0, x0 + dx, y, 1, 'tabla:2');
   };
-  stool(-6); stool(3);
+  stool(-4); stool(1);
   vp.voxels([...V.values()]);
   return vp.save();
 })()

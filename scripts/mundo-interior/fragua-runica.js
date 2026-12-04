@@ -55,29 +55,29 @@
   for (const x of [-5, 4]) for (const y of [-4, 3]) put(x, y, 6, null);
   // La repisa: el canto de delante del cuerpo en z 6 en piedra clara (de arriba sube uno)
   box(-4, -4, 6, 3, -4, 6, 'piedra:3');
-  // La boca de fuego, de frente (y -4..-3): 4 de ancho (x -2..1), de z 1 a 4, y el arco con su clave en z 5
-  box(-2, -4, 1, 1, -3, 4, null);
-  box(-1, -4, 5, 0, -3, 5, null);
+  // La boca de fuego, de frente (y -4..-3): 6 de ancho (x -3..2), de z 1 a 4, y el arco con su clave en z 5
+  box(-3, -4, 1, 2, -3, 4, null);
+  box(-2, -4, 5, 1, -3, 5, null);
   // Las dovelas del arco en piedra clara alrededor de la boca, en la cara de delante
-  for (const [x, z] of [[-3, 1], [-3, 2], [-3, 3], [-3, 4], [2, 1], [2, 2], [2, 3], [2, 4], [-2, 5], [1, 5],
-    [-1, 6], [0, 6]]) put(x, -4, z, 'piedra:4');
+  for (const [x, z] of [[-4, 1], [-4, 2], [-4, 3], [-4, 4], [3, 1], [3, 2], [3, 3], [3, 4], [-3, 5], [2, 5],
+    [-2, 6], [-1, 6], [0, 6], [1, 6]]) put(x, -4, z, 'piedra:4');
   // Dentro: las brasas en el suelo (z 1) y el fuego contra el fondo (y -2) y subiendo por delante (y -3).
   // Llama en los tonos altos: de frente baja uno y queda naranja y amarillo
-  for (let x = -2; x <= 1; x++) for (const y of [-4, -3]) put(x, y, 1, hash(x, y, 1, 7) < 350 ? 'carbon:3' : 'llama:2');
+  for (let x = -3; x <= 2; x++) for (const y of [-4, -3]) put(x, y, 1, hash(x, y, 1, 7) < 350 ? 'carbon:3' : 'llama:2');
   const back = [
-    [5, '.XX.'],
-    [4, '.XX.'],
-    [3, 'XYYX'],
-    [2, 'YYYY'],
-    [1, 'YYYY'],
+    [5, '..XX..'],
+    [4, '.XXXX.'],
+    [3, 'XYYYYX'],
+    [2, 'YYYYYY'],
+    [1, 'YYYYYY'],
   ];
-  for (const [z, row] of back) for (let i = 0; i < 4; i++) {
+  for (const [z, row] of back) for (let i = 0; i < 6; i++) {
     const c = row[i];
-    if (c === 'Y') put(i - 2, -2, z, 'llama:4');
-    else if (c === 'X') put(i - 2, -2, z, 'llama:3');
+    if (c === 'Y') put(i - 3, -2, z, 'llama:4');
+    else if (c === 'X') put(i - 3, -2, z, 'llama:3');
   }
-  // Las lenguas de delante, más bajas: dos llamas en z 2-3 separadas por el aire
-  for (const [x, z, t] of [[-2, 2, 3], [-1, 2, 4], [-1, 3, 3], [0, 2, 4], [0, 3, 4], [1, 2, 3]]) put(x, -3, z, `llama:${t}`);
+  // Las lenguas de delante, más bajas: tres llamas en z 2-3 separadas por el aire
+  for (const [x, z, t] of [[-3, 2, 3], [-2, 2, 4], [-2, 3, 3], [0, 2, 4], [0, 3, 4], [-1, 2, 3], [2, 2, 4], [2, 3, 3]]) put(x, -3, z, `llama:${t}`);
   // La campana: 8 x 7 (x -4..3, y -3..3), de z 7 a 11, metida uno hacia atrás sobre la repisa
   box(-4, -3, 7, 3, 3, 11, st);
   // Su cornisa arriba (z 11) sin las esquinas

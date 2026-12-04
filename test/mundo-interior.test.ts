@@ -12,7 +12,7 @@ const byId = Object.fromEntries(Object.entries(files).map(([p, f]) => [p.split('
 
 // ancho x fondo x alto (x, y, z)
 const SIZES: Record<string, [number, number, number]> = {
-  'mesa-taburetes': [12, 8, 6], cama: [8, 16, 6], comoda: [6, 5, 12], 'estante-vasijas': [10, 4, 6], alfombra: [12, 12, 1],
+  'mesa-taburetes': [12, 10, 6], cama: [8, 16, 6], comoda: [6, 5, 12], 'estante-vasijas': [10, 4, 6], alfombra: [12, 12, 1],
   candil: [3, 2, 6], 'banco-herramientas': [12, 6, 8], 'fragua-runica': [10, 8, 14], caldero: [8, 8, 10],
   librero: [12, 4, 16], lavamanos: [8, 6, 8],
 };
@@ -53,6 +53,15 @@ describe('ejemplo: objetos de interior', () => {
       expect(used.has('runa'), id).toBe(id === 'fragua-runica');
       expect(used.has('luz'), id).toBe(false);
     }
+  });
+
+  it('mesa-taburetes: los taburetes (asiento de duramen) van delante de la mesa, medio metidos bajo el tablero', () => {
+    const f = byId['mesa-taburetes']!, vs = voxels(f);
+    const seats = vs.filter((p) => ramp(f, p[3]) === 'duramen');
+    const top = vs.filter((p) => p[2] === 5);
+    const front = Math.min(...top.map((p) => p[1]));
+    expect(Math.min(...seats.map((p) => p[1]))).toBeLessThan(front);       // asoman por delante
+    expect(Math.max(...seats.map((p) => p[1]))).toBe(front);               // y su fila de atrás, bajo el vuelo
   });
 
   it('se ven de frente: la llama del candil, y el fuego y la runa de la fragua', () => {
